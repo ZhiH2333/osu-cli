@@ -1,4 +1,5 @@
 mod beatmap;
+mod library;
 mod theme;
 
 use theme::Theme;
