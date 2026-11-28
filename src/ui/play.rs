@@ -1,0 +1,124 @@
+//! Interactive play session loop.
+
+use std::path::Path;
+use std::time::Duration;
+
+use crossterm::event::{self, Event, KeyCode, KeyEventKind};
+use ratatui::layout::{Constraint, Direction, Layout};
+use ratatui::widgets::{Block, Borders, Paragraph};
+use ratatui::DefaultTerminal;
+
+use crate::audio::{AudioPlayer, Clock};
+use crate::beatmap::{parse_osu_file, Beatmap};
+use crate::game::{GameState, ScoreStats};
+use crate::theme::Theme;
+use crate::ui::hud::render_hud;
+use crate::ui::keys::{column_for_key, default_keys_for};
+use crate::ui::playfield::render_playfield;
+use crate::ui::result::run_result;
+
+pub struct PlayOptions {
+    pub offset_ms: i32,
+}
+
+pub fn run_play(
+    terminal: &mut DefaultTerminal,
+    beatmap: &Beatmap,
+    audio_path: &Path,
+    theme: &Theme,
+    opts: PlayOptions,
+) -> anyhow::Result<ScoreStats> {
+    let audio = AudioPlayer::open(audio_path)?;
+    let mut clock = Clock::new(opts.offset_ms, beatmap.audio_lead_in.max(0));
+    let mut state = GameState::new(beatmap);
+    let keys = default_keys_for(beatmap.key_count);
+
+    clock.start();
+    let mut audio_started = beatmap.audio_lead_in <= 0;
+    if audio_started {
+        audio.play();
+    }
+
+    let title = beatmap.display_name();
+    let mut quit = false;
+
+    loop {
+        let time_ms = clock.time_ms();
+        if !audio_started && time_ms >= 0 {
+            audio.play();
+            audio_started = true;
+        }
+
+        let _ = state.update(time_ms);
+
+        terminal.draw(|frame| {
+            let chunks = Layout::default()
+                .direction(Direction::Vertical)
+                .constraints([
+                    Constraint::Length(3),
+                    Constraint::Min(8),
+                    Constraint::Length(theme.component.hud_height),
+                ])
+                .split(frame.area());
+
+            let header = Paragraph::new(title.as_str())
+                .style(theme.component.select.title)
+                .block(Block::default().borders(Borders::ALL).title("playing"));
+            frame.render_widget(header, chunks[0]);
+            render_playfield(frame, chunks[1], &state, theme, time_ms);
+            render_hud(frame, chunks[2], &state, theme, time_ms);
+        })?;
+
+        while event::poll(Duration::from_millis(0))? {
+            let Event::Key(key) = event::read()? else {
+                continue;
+            };
+            if key.code == KeyCode::Esc && key.kind == KeyEventKind::Press {
+                quit = true;
+                break;
+            }
+            if let Some(col) = column_for_key(&keys, key.code) {
+                let t = clock.time_ms();
+                match key.kind {
+                    KeyEventKind::Press => {
+                        let _ = state.key_down(col, t);
+                    }
+                    KeyEventKind::Release => {
+                        let _ = state.key_up(col, t);
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        if quit {
+            break;
+        }
+        if state.finished {
+            break;
+        }
+        if audio_started && audio.is_empty() && state.remaining_notes() == 0 {
+            break;
+        }
+
+        std::thread::sleep(Duration::from_millis(8));
+    }
+
+    audio.stop();
+    let stats = state.stats.clone();
+    if !quit {
+        run_result(terminal, &title, &stats, theme)?;
+    }
+    Ok(stats)
+}
+
+pub fn load_and_play(
+    terminal: &mut DefaultTerminal,
+    osu_path: &Path,
+    audio_path: &Path,
+    theme: &Theme,
+    opts: PlayOptions,
+) -> anyhow::Result<ScoreStats> {
+    let beatmap = parse_osu_file(osu_path)?;
+    run_play(terminal, &beatmap, audio_path, theme, opts)
+}

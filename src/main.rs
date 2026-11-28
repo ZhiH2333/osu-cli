@@ -3,6 +3,7 @@ mod beatmap;
 mod game;
 mod library;
 mod theme;
+mod ui;
 
 use theme::Theme;
 

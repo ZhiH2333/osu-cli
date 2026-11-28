@@ -1,0 +1,74 @@
+//! Result screen after a play.
+
+use crossterm::event::{self, Event, KeyCode, KeyEventKind};
+use ratatui::layout::{Constraint, Direction, Layout};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, Borders, Paragraph};
+use ratatui::DefaultTerminal;
+
+use crate::game::ScoreStats;
+use crate::theme::Theme;
+
+pub fn run_result(
+    terminal: &mut DefaultTerminal,
+    title: &str,
+    stats: &ScoreStats,
+    theme: &Theme,
+) -> std::io::Result<()> {
+    loop {
+        terminal.draw(|frame| {
+            let chunks = Layout::default()
+                .direction(Direction::Vertical)
+                .constraints([Constraint::Length(3), Constraint::Min(6)])
+                .split(frame.area());
+
+            let header = Paragraph::new(Span::styled(title, theme.component.select.title)).block(
+                Block::default()
+                    .borders(Borders::ALL)
+                    .title("result"),
+            );
+            frame.render_widget(header, chunks[0]);
+
+            let body = Paragraph::new(vec![
+                Line::from(Span::styled(
+                    format!("Accuracy  {:.2}%", stats.accuracy()),
+                    theme.component.hud.accent,
+                )),
+                Line::from(Span::styled(
+                    format!("Score     {}", stats.score),
+                    theme.component.hud.primary,
+                )),
+                Line::from(Span::styled(
+                    format!("Max Combo {}", stats.max_combo),
+                    theme.component.hud.primary,
+                )),
+                Line::from(""),
+                Line::from(Span::styled(
+                    format!(
+                        "PERFECT {}   GREAT {}   GOOD {}   MISS {}",
+                        stats.perfect, stats.great, stats.good, stats.miss
+                    ),
+                    theme.component.hud.muted,
+                )),
+                Line::from(""),
+                Line::from(Span::styled(
+                    "Press Enter / Esc to continue",
+                    theme.component.hud.muted,
+                )),
+            ])
+            .block(Block::default().borders(Borders::ALL));
+            frame.render_widget(body, chunks[1]);
+        })?;
+
+        if event::poll(std::time::Duration::from_millis(100))? {
+            let Event::Key(key) = event::read()? else {
+                continue;
+            };
+            if key.kind == KeyEventKind::Press
+                && matches!(key.code, KeyCode::Enter | KeyCode::Esc)
+            {
+                return Ok(());
+            }
+        }
+    }
+}
