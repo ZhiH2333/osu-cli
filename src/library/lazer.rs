@@ -90,6 +90,7 @@ pub fn scan_lazer_mania(store: &LazerStore) -> Vec<BeatmapEntry> {
             .max()
             .unwrap_or(0);
 
+        let hold_count = map.notes.iter().filter(|n| n.is_hold()).count();
         pending.push((
             BeatmapEntry {
                 artist: map.artist,
@@ -99,8 +100,10 @@ pub fn scan_lazer_mania(store: &LazerStore) -> Vec<BeatmapEntry> {
                 key_count: map.key_count,
                 overall_difficulty: map.overall_difficulty,
                 note_count: map.notes.len(),
+                hold_count,
                 osu_path: path.to_path_buf(),
                 audio_path: store.files_dir().join("__missing_audio__"),
+                cover_path: None,
                 source: BeatmapSource::Lazer,
             },
             hash,

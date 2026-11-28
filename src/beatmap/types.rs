@@ -27,6 +27,8 @@ pub struct Beatmap {
     pub version: String,
     pub creator: String,
     pub audio_filename: String,
+    /// Background image filename from `[Events]` (`0,0,"bg.jpg"`).
+    pub background_filename: Option<String>,
     #[allow(dead_code)]
     pub mode: u8,
     pub key_count: u8,

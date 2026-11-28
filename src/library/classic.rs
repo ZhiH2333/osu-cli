@@ -54,6 +54,12 @@ pub fn scan_directory(root: &Path) -> Vec<BeatmapEntry> {
 pub fn entry_from_map(map: Beatmap, osu_path: &Path) -> Option<BeatmapEntry> {
     let dir = osu_path.parent()?.to_path_buf();
     let audio_path = dir.join(&map.audio_filename);
+    let hold_count = map.notes.iter().filter(|n| n.is_hold()).count();
+    let cover_path = map
+        .background_filename
+        .as_ref()
+        .map(|name| dir.join(name))
+        .filter(|p| p.is_file());
     Some(BeatmapEntry {
         artist: map.artist,
         title: map.title,
@@ -62,8 +68,10 @@ pub fn entry_from_map(map: Beatmap, osu_path: &Path) -> Option<BeatmapEntry> {
         key_count: map.key_count,
         overall_difficulty: map.overall_difficulty,
         note_count: map.notes.len(),
+        hold_count,
         osu_path: osu_path.to_path_buf(),
         audio_path,
+        cover_path,
         source: super::BeatmapSource::Library,
     })
 }

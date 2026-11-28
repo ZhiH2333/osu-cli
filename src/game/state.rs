@@ -275,6 +275,7 @@ mod tests {
             version: "v".into(),
             creator: "c".into(),
             audio_filename: "a.mp3".into(),
+            background_filename: None,
             mode: 3,
             key_count: 4,
             overall_difficulty: 5.0,

@@ -38,6 +38,7 @@ pub fn parse_osu_str(content: &str) -> Result<Beatmap, ParseError> {
     let mut version = String::new();
     let mut creator = String::new();
     let mut audio_filename = String::new();
+    let mut background_filename: Option<String> = None;
     let mut mode: Option<u8> = None;
     let mut key_count: Option<u8> = None;
     let mut overall_difficulty = 5.0_f32;
@@ -101,6 +102,13 @@ pub fn parse_osu_str(content: &str) -> Result<Beatmap, ParseError> {
                     }
                 }
             }
+            "[Events]" => {
+                if background_filename.is_none() {
+                    if let Some(bg) = parse_background_event(line) {
+                        background_filename = Some(bg);
+                    }
+                }
+            }
             "[HitObjects]" => {
                 let keys = key_count.unwrap_or(4);
                 notes.push(parse_hit_object(line, keys)?);
@@ -137,6 +145,7 @@ pub fn parse_osu_str(content: &str) -> Result<Beatmap, ParseError> {
         version,
         creator,
         audio_filename,
+        background_filename,
         mode,
         key_count,
         overall_difficulty,
@@ -171,6 +180,36 @@ fn coalesce_meta(primary: &str, fallback: &str, placeholder: &str) -> String {
         return fallback.to_string();
     }
     placeholder.to_string()
+}
+
+/// Background event: `0,0,"file.jpg"[,x,y]` (quotes optional).
+fn parse_background_event(line: &str) -> Option<String> {
+    let trimmed = line.trim();
+    if !trimmed.starts_with("0,0,") {
+        return None;
+    }
+    let rest = &trimmed[4..];
+    let name = if let Some(q1) = rest.find('"') {
+        let q2 = rest[q1 + 1..].find('"')?;
+        rest[q1 + 1..q1 + 1 + q2].to_string()
+    } else {
+        rest.split(',').next()?.trim().to_string()
+    };
+    let name = name.trim();
+    if name.is_empty() {
+        return None;
+    }
+    let lower = name.to_ascii_lowercase();
+    if lower.ends_with(".mp4")
+        || lower.ends_with(".avi")
+        || lower.ends_with(".mov")
+        || lower.ends_with(".webm")
+        || lower.ends_with(".flv")
+        || lower.ends_with(".mkv")
+    {
+        return None;
+    }
+    Some(name.to_string())
 }
 
 fn parse_hit_object(line: &str, key_count: u8) -> Result<Note, ParseError> {
@@ -233,6 +272,9 @@ Version:4K Easy
 CircleSize:4
 OverallDifficulty:5
 
+[Events]
+0,0,"bg.jpg",0,0
+
 [TimingPoints]
 0,500,4,1,0,100,1,0
 
@@ -258,6 +300,7 @@ OverallDifficulty:5
         assert_eq!(map.key_count, 4);
         assert_eq!(map.title, "Test");
         assert_eq!(map.audio_filename, "audio.mp3");
+        assert_eq!(map.background_filename.as_deref(), Some("bg.jpg"));
         assert_eq!(map.notes.len(), 4);
         assert!(!map.notes[0].is_hold());
         assert!(map.notes[2].is_hold());

@@ -27,8 +27,11 @@ pub struct BeatmapEntry {
     pub key_count: u8,
     pub overall_difficulty: f32,
     pub note_count: usize,
+    pub hold_count: usize,
     pub osu_path: PathBuf,
     pub audio_path: PathBuf,
+    /// Resolved background/cover image next to the map when available.
+    pub cover_path: Option<PathBuf>,
     pub source: BeatmapSource,
 }
 
