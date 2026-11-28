@@ -18,6 +18,7 @@ use crate::library::{
     import_lazer_maps, import_osz, scan_lazer_mania, scan_playable_library, BeatmapEntry,
     LazerStore,
 };
+use crate::scores::ScoreBook;
 use crate::theme::Theme;
 use crate::ui::{
     draw_copy_lazer_status, load_and_play, run_main_menu, run_select, run_settings,
@@ -211,6 +212,7 @@ fn gather_entries(config: &Config) -> anyhow::Result<Vec<BeatmapEntry>> {
 
 fn play_command(config: &mut Config, target: Option<&str>) -> anyhow::Result<()> {
     let theme = Theme::default();
+    let mut scores = ScoreBook::load();
 
     // Direct .osu path
     if let Some(t) = target {
@@ -221,7 +223,7 @@ fn play_command(config: &mut Config, target: Option<&str>) -> anyhow::Result<()>
                 resolve_audio_for_entry_path(config, &path, &map.audio_filename, map.beatmap_set_id)?;
             let opts = PlayOptions::from_config(config);
             return with_terminal(|terminal| {
-                load_and_play(terminal, &path, &audio, &theme, opts)?;
+                load_and_play(terminal, &path, &audio, &theme, opts, &mut scores)?;
                 Ok(())
             });
         }
@@ -246,7 +248,7 @@ fn play_command(config: &mut Config, target: Option<&str>) -> anyhow::Result<()>
             }
             let opts = PlayOptions::from_config(config);
             return with_terminal(|terminal| {
-                load_and_play(terminal, &e.osu_path, &e.audio_path, &theme, opts)?;
+                load_and_play(terminal, &e.osu_path, &e.audio_path, &theme, opts, &mut scores)?;
                 Ok(())
             });
         }
@@ -270,7 +272,7 @@ fn play_command(config: &mut Config, target: Option<&str>) -> anyhow::Result<()>
                         );
                     }
                     loop {
-                        match run_select(terminal, &entries, &theme, &filter)? {
+                        match run_select(terminal, &entries, &theme, &filter, &scores)? {
                             SelectAction::Back => break,
                             SelectAction::Play(idx) => {
                                 let e = &entries[idx];
@@ -287,6 +289,7 @@ fn play_command(config: &mut Config, target: Option<&str>) -> anyhow::Result<()>
                                     &e.audio_path,
                                     &theme,
                                     opts,
+                                    &mut scores,
                                 )?;
                             }
                         }

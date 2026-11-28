@@ -13,6 +13,7 @@ use crate::audio::{AudioPlayer, Clock};
 use crate::beatmap::{parse_osu_file, Beatmap};
 use crate::config::Config;
 use crate::game::{GameState, ScoreStats};
+use crate::scores::{map_key_for, ScoreBook};
 use crate::theme::Theme;
 use crate::ui::hud::render_hud;
 use crate::ui::keys::{column_for_key, default_keys_for_config};
@@ -39,7 +40,7 @@ pub fn run_play(
     audio_path: &Path,
     theme: &Theme,
     opts: PlayOptions,
-) -> anyhow::Result<ScoreStats> {
+) -> anyhow::Result<(ScoreStats, bool, String)> {
     // Audio delay = beatmap lead-in; clock also waits for OS buffer latency so
     // chart time 0 lines up with the first *heard* sample, not the queued one.
     let lead_in = beatmap.effective_lead_in_ms();
@@ -129,10 +130,8 @@ pub fn run_play(
 
     audio.stop();
     let stats = state.stats.clone();
-    if !quit {
-        run_result(terminal, &title, &stats, theme)?;
-    }
-    Ok(stats)
+    let completed = !quit;
+    Ok((stats, completed, title))
 }
 
 pub fn load_and_play(
@@ -141,7 +140,13 @@ pub fn load_and_play(
     audio_path: &Path,
     theme: &Theme,
     opts: PlayOptions,
+    scores: &mut ScoreBook,
 ) -> anyhow::Result<ScoreStats> {
     let beatmap = parse_osu_file(osu_path)?;
-    run_play(terminal, &beatmap, audio_path, theme, opts)
+    let (stats, completed, title) = run_play(terminal, &beatmap, audio_path, theme, opts)?;
+    if completed {
+        scores.record_completion(&map_key_for(osu_path), &stats);
+        run_result(terminal, &title, &stats, theme)?;
+    }
+    Ok(stats)
 }

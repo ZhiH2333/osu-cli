@@ -1,3 +1,4 @@
+pub mod cover;
 pub mod hud;
 pub mod keys;
 pub mod menu;

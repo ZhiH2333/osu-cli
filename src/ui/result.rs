@@ -7,6 +7,7 @@ use ratatui::widgets::{Block, Borders, Paragraph};
 use ratatui::DefaultTerminal;
 
 use crate::game::ScoreStats;
+use crate::scores::grade_for;
 use crate::theme::Theme;
 
 pub fn run_result(
@@ -29,10 +30,15 @@ pub fn run_result(
             );
             frame.render_widget(header, chunks[0]);
 
+            let grade = grade_for(stats);
             let body = Paragraph::new(vec![
                 Line::from(Span::styled(
-                    format!("Accuracy  {:.2}%", stats.accuracy()),
+                    format!("Grade     {grade}"),
                     theme.component.hud.accent,
+                )),
+                Line::from(Span::styled(
+                    format!("Accuracy  {:.2}%", stats.accuracy()),
+                    theme.component.hud.primary,
                 )),
                 Line::from(Span::styled(
                     format!("Score     {}", stats.score),
