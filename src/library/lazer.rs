@@ -72,10 +72,14 @@ pub fn scan_lazer_mania(store: &LazerStore) -> Vec<BeatmapEntry> {
             .and_then(|n| n.to_str())
             .unwrap_or("")
             .to_string();
-        let audio_path = resolver
-            .as_ref()
-            .and_then(|r| r.resolve(store, &hash, &map.audio_filename))
-            .unwrap_or_else(|| store.files_dir().join("__missing_audio__"));
+        let audio_path = if is_virtual_audio(&map.audio_filename) {
+            store.files_dir().join("__missing_audio__")
+        } else {
+            resolver
+                .as_ref()
+                .and_then(|r| r.resolve(store, &hash, &map.audio_filename))
+                .unwrap_or_else(|| store.files_dir().join("__missing_audio__"))
+        };
 
         entries.push(BeatmapEntry {
             artist: map.artist,
@@ -139,7 +143,31 @@ impl RealmAudioResolver {
 
     fn resolve(&self, store: &LazerStore, osu_hash: &str, audio_filename: &str) -> Option<PathBuf> {
         let idx = find_bytes(&self.realm, osu_hash.as_bytes())?;
-        let window = 5000usize;
+        // Prefer a tight window first (fewer wrong-set collisions), then widen.
+        for window in [5_000usize, 20_000usize] {
+            if let Some(path) = self.resolve_in_window(store, idx, window, audio_filename) {
+                return Some(path);
+            }
+        }
+        // Last resort: unique global filename mapping.
+        let named = self.by_name.get(audio_filename)?;
+        if named.len() == 1 {
+            let h = named.iter().next()?;
+            let path = store.path_for_hash(h);
+            if path.is_file() {
+                return Some(path);
+            }
+        }
+        None
+    }
+
+    fn resolve_in_window(
+        &self,
+        store: &LazerStore,
+        idx: usize,
+        window: usize,
+        audio_filename: &str,
+    ) -> Option<PathBuf> {
         let start = idx.saturating_sub(window);
         let end = (idx + window).min(self.realm.len());
         let slice = &self.realm[start..end];
@@ -148,14 +176,17 @@ impl RealmAudioResolver {
             .into_iter()
             .filter(|h| is_audio_file(&store.path_for_hash(h)))
             .collect();
+        if near.is_empty() {
+            return None;
+        }
 
-        let named = self.by_name.get(audio_filename).cloned().unwrap_or_default();
+        let named = self
+            .by_name
+            .get(audio_filename)
+            .cloned()
+            .unwrap_or_default();
         let inter: Vec<String> = near.intersection(&named).cloned().collect();
         if let Some(h) = inter.first() {
-            return Some(store.path_for_hash(h));
-        }
-        if named.len() == 1 {
-            let h = named.iter().next()?;
             return Some(store.path_for_hash(h));
         }
         if near.len() == 1 {
@@ -173,7 +204,18 @@ impl RealmAudioResolver {
             }
         }
 
-        near.iter().next().map(|h| store.path_for_hash(h))
+        // Stable pick: closest hash position to the osu hash inside the window.
+        let local_osu = idx - start;
+        let mut best: Option<(usize, String)> = None;
+        for h in &near {
+            if let Some(pos) = find_bytes(slice, h.as_bytes()) {
+                let dist = pos.abs_diff(local_osu);
+                if best.as_ref().map(|(d, _)| dist < *d).unwrap_or(true) {
+                    best = Some((dist, h.clone()));
+                }
+            }
+        }
+        best.map(|(_, h)| store.path_for_hash(&h))
     }
 }
 
@@ -220,19 +262,34 @@ fn build_filename_index(realm: &[u8], files_root: &Path) -> HashMap<String, Hash
     map
 }
 
+fn is_virtual_audio(name: &str) -> bool {
+    let n = name.trim();
+    n.is_empty() || n.eq_ignore_ascii_case("virtual")
+}
+
+fn is_lower_hex(b: u8) -> bool {
+    matches!(b, b'0'..=b'9' | b'a'..=b'f')
+}
+
+/// Extract lowercase SHA-256 hex strings.
+///
+/// Only `[0-9a-f]{64}` (not uppercase). Accepting `A-F` shifts match alignment in
+/// binary Realm blobs and yields non-existent "hashes", which made audio resolve fail.
 fn find_hashes(data: &[u8]) -> Vec<String> {
     let mut out = Vec::new();
     let mut i = 0;
     while i + 64 <= data.len() {
-        if data[i..i + 64].iter().all(u8::is_ascii_hexdigit) {
-            if let Ok(s) = std::str::from_utf8(&data[i..i + 64]) {
-                let lower = s.to_ascii_lowercase();
-                if lower.chars().all(|c| c.is_ascii_hexdigit()) {
-                    out.push(lower);
-                    i += 64;
-                    continue;
-                }
+        if data[i..i + 64].iter().copied().all(is_lower_hex) {
+            // Prefer maximal run alignment: if previous byte is also hex, this is a
+            // mid-run slice; skip so we match like regex findall from run starts.
+            if i > 0 && is_lower_hex(data[i - 1]) {
+                i += 1;
+                continue;
             }
+            let s = std::str::from_utf8(&data[i..i + 64]).expect("hex is utf8");
+            out.push(s.to_string());
+            i += 64;
+            continue;
         }
         i += 1;
     }
@@ -273,4 +330,53 @@ fn read_prefix(path: &Path, n: usize) -> io::Result<Vec<u8>> {
     let read = f.read(&mut buf)?;
     buf.truncate(read);
     Ok(buf)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn find_hashes_lowercase_only_and_aligned() {
+        let real = b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        assert_eq!(real.len(), 64);
+        // Uppercase must not match.
+        let upper = b"AAAAAAAAAAAAAAAAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        assert!(find_hashes(upper).is_empty());
+
+        // Longer run: only aligned 64-chunks from the start of the run.
+        let mut long = Vec::new();
+        long.extend_from_slice(b"xx");
+        long.extend_from_slice(real);
+        long.extend_from_slice(b"bbbbbbbb"); // 8 more hex, not a full hash
+        let found = find_hashes(&long);
+        assert_eq!(found, vec![std::str::from_utf8(real).unwrap().to_string()]);
+    }
+
+    #[test]
+    fn find_hashes_skips_mid_run_false_start() {
+        // 70 hex chars: should yield only the first 64, not a shifted window.
+        let mut run = vec![b'a'; 70];
+        run.insert(0, b'!');
+        let found = find_hashes(&run);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].len(), 64);
+        assert!(found[0].chars().all(|c| c == 'a'));
+    }
+
+    #[test]
+    fn resolve_local_lazer_regret_if_present() {
+        let root = crate::library::paths::default_lazer_dir();
+        if !root.join("client.realm").is_file() {
+            return;
+        }
+        let store = LazerStore::new(root);
+        let resolver = RealmAudioResolver::load(&store.realm_path()).expect("realm");
+        let hash = "0e05b392f57cfd4adea5121e7f5a781d7f0dcf9b8f5cf8aced70644a85a7b7f7";
+        let path = resolver.resolve(&store, hash, "audio.mp3");
+        assert!(
+            path.as_ref().is_some_and(|p| p.is_file()),
+            "resolve failed: {path:?}"
+        );
+    }
 }
