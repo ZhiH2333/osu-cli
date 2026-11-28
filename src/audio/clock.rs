@@ -31,26 +31,6 @@ impl Clock {
         self.accumulated_pause = Duration::ZERO;
     }
 
-    pub fn pause(&mut self) {
-        if self.paused_at.is_none() && self.started_at.is_some() {
-            self.paused_at = Some(Instant::now());
-        }
-    }
-
-    pub fn resume(&mut self) {
-        if let Some(paused_at) = self.paused_at.take() {
-            self.accumulated_pause += paused_at.elapsed();
-        }
-    }
-
-    pub fn is_paused(&self) -> bool {
-        self.paused_at.is_some()
-    }
-
-    pub fn is_running(&self) -> bool {
-        self.started_at.is_some()
-    }
-
     /// Current chart time in ms (can be negative during lead-in).
     pub fn time_ms(&self) -> i32 {
         let Some(started) = self.started_at else {

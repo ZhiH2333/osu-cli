@@ -66,5 +66,5 @@ pub fn scan_playable_library(songs_dir: Option<&PathBuf>) -> Vec<BeatmapEntry> {
     entries
 }
 
-pub use import::{import_osz, ImportError};
+pub use import::import_osz;
 pub use lazer::{resolve_lazer_audio, scan_lazer_mania, LazerStore};

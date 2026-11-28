@@ -2,7 +2,6 @@
 
 use std::fs::File;
 use std::path::Path;
-use std::time::Duration;
 
 use rodio::{Decoder, DeviceSinkBuilder, MixerDeviceSink, Player};
 use thiserror::Error;
@@ -42,27 +41,11 @@ impl AudioPlayer {
         self.player.play();
     }
 
-    pub fn pause(&self) {
-        self.player.pause();
-    }
-
     pub fn stop(&self) {
         self.player.stop();
     }
 
     pub fn is_empty(&self) -> bool {
         self.player.empty()
-    }
-
-    pub fn set_volume(&self, volume: f32) {
-        self.player.set_volume(volume.clamp(0.0, 1.0));
-    }
-
-    /// Block for `delay`, then start playback.
-    pub fn play_after_delay(&self, delay: Duration) {
-        if !delay.is_zero() {
-            std::thread::sleep(delay);
-        }
-        self.play();
     }
 }

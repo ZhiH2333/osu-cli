@@ -83,9 +83,9 @@ impl ComponentTokens {
                 judge_miss: Style::default().fg(c.judge_miss),
             },
             select: SelectListStyle {
-                normal: Style::default().fg(c.select_normal),
+                normal: Style::default().fg(c.select_normal).bg(c.panel_bg),
                 selected: Style::default()
-                    .fg(c.playfield_bg)
+                    .fg(c.on_accent)
                     .bg(c.select_selected)
                     .add_modifier(Modifier::BOLD),
                 title: Style::default()
@@ -98,9 +98,9 @@ impl ComponentTokens {
                 divider: Style::default().fg(c.column_divider),
             },
             column_width: s.space.column_width,
-            column_gap: s.space.column_gap,
-            receptor_row_height: s.space.receptor_row_height,
-            note_height: s.space.note_height,
+            column_gap: s.space.column_gap.max(1),
+            receptor_row_height: s.space.receptor_row_height.max(1),
+            note_height: s.space.note_height.max(1),
             hud_height: s.space.hud_height,
         }
     }

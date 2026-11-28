@@ -21,8 +21,15 @@ pub fn render_playfield(
 ) {
     let keys = state.key_count as usize;
     let col_w = theme.component.column_width.max(3);
-    let height = area.height.saturating_sub(1).max(1);
-    let total_w = keys as u16 * col_w + keys.saturating_sub(1) as u16;
+    let gap = theme.component.column_gap.max(1);
+    let note_h = theme.component.note_height.max(1);
+    let receptor_h = theme.component.receptor_row_height.max(1);
+    let height = area
+        .height
+        .saturating_sub(receptor_h.saturating_sub(1))
+        .max(note_h)
+        .max(1);
+    let total_w = keys as u16 * col_w + keys.saturating_sub(1) as u16 * gap;
     let start_x = area.x + area.width.saturating_sub(total_w) / 2;
 
     let bg = Paragraph::new("").style(theme.component.playfield.background);
@@ -34,7 +41,12 @@ pub fn render_playfield(
         let mut spans = Vec::new();
         for c in 0..keys {
             if c > 0 {
-                spans.push(Span::styled("|", theme.component.playfield.divider));
+                let divider = if gap == 1 {
+                    "|".to_string()
+                } else {
+                    format!("{:^width$}", "|", width = gap as usize)
+                };
+                spans.push(Span::styled(divider, theme.component.playfield.divider));
             }
             let glyph = cell_glyph(
                 &notes,

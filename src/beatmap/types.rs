@@ -17,10 +17,6 @@ impl Note {
     pub fn is_hold(&self) -> bool {
         self.end_ms.is_some()
     }
-
-    pub fn duration_ms(&self) -> i32 {
-        self.end_ms.map(|e| e - self.time_ms).unwrap_or(0)
-    }
 }
 
 /// Parsed mania beatmap.
@@ -31,10 +27,12 @@ pub struct Beatmap {
     pub version: String,
     pub creator: String,
     pub audio_filename: String,
+    #[allow(dead_code)]
     pub mode: u8,
     pub key_count: u8,
     pub overall_difficulty: f32,
     pub audio_lead_in: i32,
+    #[allow(dead_code)]
     pub preview_time: i32,
     pub notes: Vec<Note>,
     /// Path to the `.osu` file when loaded from disk.
@@ -47,9 +45,5 @@ impl Beatmap {
             "{} - {} [{}]",
             self.artist, self.title, self.version
         )
-    }
-
-    pub fn note_count(&self) -> usize {
-        self.notes.len()
     }
 }

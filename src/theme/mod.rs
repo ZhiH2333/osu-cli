@@ -13,7 +13,11 @@ pub use semantic::SemanticTokens;
 /// Resolved theme used by all UI surfaces.
 #[derive(Debug, Clone, Copy)]
 pub struct Theme {
+    /// Kept so callers can inspect/rebuild the token stack.
+    #[allow(dead_code)]
     pub primitives: Primitives,
+    /// Kept so callers can inspect/rebuild the token stack.
+    #[allow(dead_code)]
     pub semantic: SemanticTokens,
     pub component: ComponentTokens,
 }

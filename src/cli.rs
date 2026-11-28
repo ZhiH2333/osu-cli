@@ -87,9 +87,11 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
             for e in entries.iter().filter(|e| q.is_empty() || e.matches_query(&q)) {
                 let audio = if e.audio_available() { "ok" } else { "missing" };
                 println!(
-                    "[{:?}|{}|audio:{}] {}",
+                    "[{:?}|{}K|OD{:.1}|n{}|audio:{}] {}",
                     e.source,
-                    format!("{}K", e.key_count),
+                    e.key_count,
+                    e.overall_difficulty,
+                    e.note_count,
                     audio,
                     e.display_name()
                 );

@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use walkdir::WalkDir;
 
-use crate::beatmap::{parse_osu_file, parse_osu_str, Beatmap};
+use crate::beatmap::parse_osu_file;
 
 use super::{BeatmapEntry, BeatmapSource};
 
@@ -113,15 +113,6 @@ pub fn resolve_lazer_audio(
     let hash = osu_path.file_name()?.to_str()?;
     let resolver = RealmAudioResolver::load(&store.realm_path()).ok()?;
     resolver.resolve(store, hash, audio_filename)
-}
-
-/// Load a beatmap from lazer and attach a resolved audio path when possible.
-pub fn load_lazer_beatmap(store: &LazerStore, osu_path: &Path) -> io::Result<(Beatmap, Option<PathBuf>)> {
-    let content = fs::read_to_string(osu_path)?;
-    let mut map = parse_osu_str(&content).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-    map.path = Some(osu_path.to_path_buf());
-    let audio = resolve_lazer_audio(store, osu_path, &map.audio_filename);
-    Ok((map, audio))
 }
 
 struct RealmAudioResolver {

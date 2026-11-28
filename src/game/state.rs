@@ -63,7 +63,9 @@ impl ScoreStats {
 #[derive(Debug, Clone)]
 pub struct JudgmentEvent {
     pub judgment: Judgment,
+    #[allow(dead_code)]
     pub column: u8,
+    #[allow(dead_code)]
     pub time_ms: i32,
 }
 

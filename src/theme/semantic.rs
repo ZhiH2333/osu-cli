@@ -7,6 +7,7 @@ use super::primitive::Primitives;
 #[derive(Debug, Clone, Copy)]
 pub struct SemanticColors {
     pub playfield_bg: Color,
+    pub panel_bg: Color,
     pub playfield_fg: Color,
     pub note: Color,
     pub ln_body: Color,
@@ -23,6 +24,7 @@ pub struct SemanticColors {
     pub select_selected: Color,
     pub select_normal: Color,
     pub accent: Color,
+    pub on_accent: Color,
 }
 
 impl SemanticColors {
@@ -30,6 +32,7 @@ impl SemanticColors {
         let c = &p.colors;
         Self {
             playfield_bg: c.slate_950,
+            panel_bg: c.slate_900,
             playfield_fg: c.slate_100,
             note: c.teal_400,
             ln_body: c.teal_300,
@@ -46,6 +49,7 @@ impl SemanticColors {
             select_selected: c.teal_400,
             select_normal: c.slate_100,
             accent: c.amber_400,
+            on_accent: c.white,
         }
     }
 }
