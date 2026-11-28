@@ -56,7 +56,7 @@ pub fn scan_lazer_mania(store: &LazerStore) -> Vec<BeatmapEntry> {
         return Vec::new();
     }
 
-    let resolver = RealmAudioResolver::load(&store.realm_path()).ok();
+    let mut resolver = RealmAudioResolver::load(&store.realm_path()).ok();
 
     for entry in WalkDir::new(&files).into_iter().filter_map(|e| e.ok()) {
         let path = entry.path();
@@ -105,7 +105,7 @@ pub fn scan_lazer_mania(store: &LazerStore) -> Vec<BeatmapEntry> {
     }
 
     let mut set_audio: HashMap<String, PathBuf> = HashMap::new();
-    if let Some(resolver) = resolver.as_ref() {
+    if let Some(resolver) = resolver.as_mut() {
         let mut groups: HashMap<String, Vec<usize>> = HashMap::new();
         for (i, (_, hash, audio_name, set_id, _)) in pending.iter().enumerate() {
             if is_virtual_audio(audio_name) {
@@ -137,7 +137,7 @@ pub fn scan_lazer_mania(store: &LazerStore) -> Vec<BeatmapEntry> {
                 .unwrap_or_else(|| format!("hash:{hash}"));
             if let Some(path) = set_audio.get(&key) {
                 entry.audio_path = path.clone();
-            } else if let Some(resolver) = resolver.as_ref() {
+            } else if let Some(resolver) = resolver.as_mut() {
                 if let Some(path) =
                     resolver.resolve_for_set(store, &[hash.as_str()], &audio_name, chart_end)
                 {
@@ -174,7 +174,7 @@ pub fn resolve_lazer_audio(
         .map(|n| n.end_ms.unwrap_or(n.time_ms))
         .max()
         .unwrap_or(0);
-    let resolver = RealmAudioResolver::load(&store.realm_path()).ok()?;
+    let mut resolver = RealmAudioResolver::load(&store.realm_path()).ok()?;
     resolver.resolve_for_set(store, &[hash], audio_filename, chart_end)
 }
 
@@ -187,17 +187,23 @@ struct NameOcc {
 struct RealmAudioResolver {
     name_occs: Vec<NameOcc>,
     realm: Vec<u8>,
+    /// Hash → duration ms (None = probe failed). Shared across sets in one scan.
+    duration_cache: HashMap<String, Option<f64>>,
 }
 
 impl RealmAudioResolver {
     fn load(realm_path: &Path) -> io::Result<Self> {
         let realm = fs::read(realm_path)?;
         let name_occs = collect_audio_name_occurrences(&realm);
-        Ok(Self { name_occs, realm })
+        Ok(Self {
+            name_occs,
+            realm,
+            duration_cache: HashMap::new(),
+        })
     }
 
     fn resolve_for_set(
-        &self,
+        &mut self,
         store: &LazerStore,
         osu_hashes: &[&str],
         audio_filename: &str,
@@ -252,68 +258,81 @@ impl RealmAudioResolver {
             return None;
         }
 
-        pick_best_audio(store, &candidates, chart_end_ms)
+        self.pick_best_audio(store, &candidates, chart_end_ms)
     }
-}
 
-fn pick_best_audio(
-    store: &LazerStore,
-    candidates: &HashSet<String>,
-    chart_end_ms: i32,
-) -> Option<PathBuf> {
-    let need = chart_end_ms.max(0) as f64;
-    // ~160 kbps estimate when duration probe is unavailable.
-    let expected_size = ((need / 1000.0) * 20_000.0).max(200_000.0) as u64;
-    let mut scored: Vec<(i64, i64, String)> = Vec::new();
-    let mut by_size: Vec<(u64, String)> = Vec::new();
+    fn pick_best_audio(
+        &mut self,
+        store: &LazerStore,
+        candidates: &HashSet<String>,
+        chart_end_ms: i32,
+    ) -> Option<PathBuf> {
+        let need = chart_end_ms.max(0) as f64;
+        // ~160 kbps estimate used to pre-rank before expensive ffprobe.
+        let expected_size = ((need / 1000.0) * 20_000.0).max(200_000.0) as u64;
+        let mut by_size: Vec<(u64, String)> = Vec::new();
 
-    for h in candidates {
-        let path = store.path_for_hash(h);
-        let size = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-        by_size.push((size, h.clone()));
-
-        if let Some(dur) = probe_duration_ms(&path) {
-            // Drop obvious hitsounds / samples.
-            if dur < 15_000.0 {
-                continue;
-            }
-            if need > 0.0 && dur < need * 0.25 && size < 500_000 {
-                continue;
-            }
-
-            let mut delta = (dur - need).abs() as i64;
-            // Soft penalty when much longer than the chart.
-            if need > 0.0 && dur > need * 1.8 {
-                delta += (dur - need * 1.8) as i64;
-            }
-            scored.push((delta, -(size as i64), h.clone()));
-        } else if size >= 200_000 {
-            // No duration: score by closeness to expected song size.
-            let delta = size.abs_diff(expected_size) as i64;
-            scored.push((delta + 50_000, -(size as i64), h.clone()));
+        for h in candidates {
+            let path = store.path_for_hash(h);
+            let size = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+            by_size.push((size, h.clone()));
         }
-    }
 
-    if let Some((_, _, hash)) = scored.iter().min() {
-        let path = store.path_for_hash(hash);
-        if path.is_file() {
-            return Some(path);
+        // Probe only the most plausible song-sized blobs (hitsounds are tiny).
+        let mut probe_order = by_size.clone();
+        probe_order.retain(|(sz, _)| *sz >= 200_000);
+        probe_order.sort_by_key(|(sz, _)| sz.abs_diff(expected_size));
+        probe_order.truncate(8);
+
+        let mut scored: Vec<(i64, i64, String)> = Vec::new();
+        for (size, h) in &probe_order {
+            let path = store.path_for_hash(h);
+            let dur = if let Some(cached) = self.duration_cache.get(h) {
+                *cached
+            } else {
+                let d = probe_duration_ms(&path);
+                self.duration_cache.insert(h.clone(), d);
+                d
+            };
+
+            if let Some(dur) = dur {
+                if dur < 15_000.0 {
+                    continue;
+                }
+                if need > 0.0 && dur < need * 0.25 && *size < 500_000 {
+                    continue;
+                }
+                let mut delta = (dur - need).abs() as i64;
+                if need > 0.0 && dur > need * 1.8 {
+                    delta += (dur - need * 1.8) as i64;
+                }
+                scored.push((delta, -(*size as i64), h.clone()));
+            } else {
+                let delta = size.abs_diff(expected_size) as i64;
+                scored.push((delta + 50_000, -(*size as i64), h.clone()));
+            }
         }
-    }
 
-    // Fallback: largest candidate above a tiny-sample floor.
-    by_size.sort_by(|a, b| b.0.cmp(&a.0));
-    by_size
-        .into_iter()
-        .filter(|(sz, _)| *sz >= 200_000)
-        .map(|(_, h)| store.path_for_hash(&h))
-        .find(|p| p.is_file())
-        .or_else(|| {
-            candidates
-                .iter()
-                .map(|h| store.path_for_hash(h))
-                .find(|p| p.is_file())
-        })
+        if let Some((_, _, hash)) = scored.iter().min() {
+            let path = store.path_for_hash(hash);
+            if path.is_file() {
+                return Some(path);
+            }
+        }
+
+        by_size.sort_by(|a, b| b.0.cmp(&a.0));
+        by_size
+            .into_iter()
+            .filter(|(sz, _)| *sz >= 200_000)
+            .map(|(_, h)| store.path_for_hash(&h))
+            .find(|p| p.is_file())
+            .or_else(|| {
+                candidates
+                    .iter()
+                    .map(|h| store.path_for_hash(h))
+                    .find(|p| p.is_file())
+            })
+    }
 }
 
 fn densest_cluster(positions: &[usize], window: usize) -> Option<(usize, usize)> {
@@ -495,7 +514,7 @@ mod tests {
             .map(|n| n.end_ms.unwrap_or(n.time_ms))
             .max()
             .unwrap_or(0);
-        let resolver = RealmAudioResolver::load(&store.realm_path()).expect("realm");
+        let mut resolver = RealmAudioResolver::load(&store.realm_path()).expect("realm");
         let audio = resolver
             .resolve_for_set(&store, &[osu], &map.audio_filename, chart_end)
             .expect("audio");
