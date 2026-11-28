@@ -221,7 +221,7 @@ pub fn load_realm_audio_map(lazer_dir: &Path) -> Option<HashMap<String, String>>
         std::process::id()
     ));
     fs::copy(&realm_src, &tmp).ok()?;
-    let output = run_realm_tool(&tmp);
+    let output = run_realm_tool_args(&tmp, &[]);
     let _ = fs::remove_file(&tmp);
     let output = output?;
     if !output.status.success() {
@@ -230,28 +230,42 @@ pub fn load_realm_audio_map(lazer_dir: &Path) -> Option<HashMap<String, String>>
     serde_json::from_slice(&output.stdout).ok()
 }
 
-fn run_realm_tool(realm_copy: &Path) -> Option<std::process::Output> {
+/// Run `lazer-realm-audio` with optional prefix args (e.g. `export-sets`) then the realm path.
+pub(crate) fn run_realm_tool_args(
+    realm_copy: &Path,
+    prefix: &[&str],
+) -> Option<std::process::Output> {
     if let Ok(p) = env::var("MANIA_LAZER_REALM_TOOL") {
         let path = PathBuf::from(p);
         if path.is_file() {
-            return Command::new(path).arg(realm_copy).output().ok();
+            return Command::new(path)
+                .args(prefix)
+                .arg(realm_copy)
+                .output()
+                .ok();
         }
     }
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    // Prefer `dotnet <dll>` when the SDK is available — the apphost needs DOTNET_ROOT.
+    let dll = manifest.join("tools/lazer-realm-audio/bin/Release/net8.0/LazerRealmAudio.dll");
+    if dll.is_file() {
+        if let Some(dotnet) = which_dotnet() {
+            return Command::new(dotnet)
+                .arg(&dll)
+                .args(prefix)
+                .arg(realm_copy)
+                .output()
+                .ok();
+        }
+    }
     for rel in [
         "tools/lazer-realm-audio/bin/Release/net8.0/LazerRealmAudio",
         "tools/lazer-realm-audio/bin/Debug/net8.0/LazerRealmAudio",
     ] {
         let bin = manifest.join(rel);
         if bin.is_file() {
-            return Command::new(bin).arg(realm_copy).output().ok();
-        }
-    }
-    let dll = manifest.join("tools/lazer-realm-audio/bin/Release/net8.0/LazerRealmAudio.dll");
-    if dll.is_file() {
-        if let Some(dotnet) = which_dotnet() {
-            return Command::new(dotnet)
-                .arg(dll)
+            return Command::new(bin)
+                .args(prefix)
                 .arg(realm_copy)
                 .output()
                 .ok();

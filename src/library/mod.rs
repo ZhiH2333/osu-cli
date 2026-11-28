@@ -1,6 +1,7 @@
 pub mod classic;
 pub mod import;
 pub mod lazer;
+pub mod lazer_import;
 pub mod paths;
 
 use std::path::PathBuf;
@@ -68,3 +69,4 @@ pub fn scan_playable_library(songs_dir: Option<&PathBuf>) -> Vec<BeatmapEntry> {
 
 pub use import::import_osz;
 pub use lazer::{resolve_lazer_audio, scan_lazer_mania, LazerStore};
+pub use lazer_import::import_lazer_maps;
