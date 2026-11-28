@@ -9,10 +9,11 @@ pub struct HudStyle {
     pub primary: Style,
     pub muted: Style,
     pub accent: Style,
-    pub judge_perfect: Style,
-    pub judge_great: Style,
-    pub judge_good: Style,
-    pub judge_bad: Style,
+    pub judge_max: Style,
+    pub judge_300: Style,
+    pub judge_200: Style,
+    pub judge_100: Style,
+    pub judge_50: Style,
     pub judge_miss: Style,
 }
 
@@ -58,12 +59,13 @@ impl ComponentTokens {
                 primary: Style::default().fg(c.hud_fg),
                 muted: Style::default().fg(c.hud_muted),
                 accent: Style::default().fg(c.accent).add_modifier(Modifier::BOLD),
-                judge_perfect: Style::default()
-                    .fg(c.judge_perfect)
+                judge_max: Style::default()
+                    .fg(c.judge_max)
                     .add_modifier(Modifier::BOLD),
-                judge_great: Style::default().fg(c.judge_great),
-                judge_good: Style::default().fg(c.judge_good),
-                judge_bad: Style::default().fg(c.judge_bad),
+                judge_300: Style::default().fg(c.judge_300),
+                judge_200: Style::default().fg(c.judge_200),
+                judge_100: Style::default().fg(c.judge_100),
+                judge_50: Style::default().fg(c.judge_50),
                 judge_miss: Style::default().fg(c.judge_miss),
             },
             select: SelectListStyle {

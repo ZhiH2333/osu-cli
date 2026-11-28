@@ -49,13 +49,14 @@ pub fn run_result(
                     theme.component.hud.primary,
                 )),
                 Line::from(""),
-                Line::from(Span::styled(
-                    format!(
-                        "PERFECT {}   GREAT {}   GOOD {}   BAD {}   MISS {}",
-                        stats.perfect, stats.great, stats.good, stats.bad, stats.miss
-                    ),
-                    theme.component.hud.muted,
-                )),
+                Line::from(vec![
+                    Span::styled(format!("MAX {}  ", stats.max), theme.component.hud.judge_max),
+                    Span::styled(format!("300 {}  ", stats.n300), theme.component.hud.judge_300),
+                    Span::styled(format!("200 {}  ", stats.n200), theme.component.hud.judge_200),
+                    Span::styled(format!("100 {}  ", stats.n100), theme.component.hud.judge_100),
+                    Span::styled(format!("50 {}  ", stats.n50), theme.component.hud.judge_50),
+                    Span::styled(format!("MISS {}", stats.miss), theme.component.hud.judge_miss),
+                ]),
                 Line::from(""),
                 Line::from(Span::styled(
                     "Press Enter / Esc to continue",

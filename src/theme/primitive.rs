@@ -11,7 +11,6 @@ pub struct PrimitiveColors {
     pub white: Color,
     pub sky: Color,
     pub gold: Color,
-    #[allow(dead_code)]
     pub purple: Color,
     pub green: Color,
     pub orange: Color,

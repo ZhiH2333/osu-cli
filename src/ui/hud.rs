@@ -11,10 +11,11 @@ use crate::theme::Theme;
 pub fn render_hud(frame: &mut Frame, area: Rect, state: &GameState, theme: &Theme, _time_ms: i32) {
     let c = &theme.component.hud;
     let judge_style = match state.last_judgment {
-        Some(Judgment::Perfect) => c.judge_perfect,
-        Some(Judgment::Great) => c.judge_great,
-        Some(Judgment::Good) => c.judge_good,
-        Some(Judgment::Bad) => c.judge_bad,
+        Some(Judgment::Max) => c.judge_max,
+        Some(Judgment::Hit300) => c.judge_300,
+        Some(Judgment::Hit200) => c.judge_200,
+        Some(Judgment::Hit100) => c.judge_100,
+        Some(Judgment::Hit50) => c.judge_50,
         Some(Judgment::Miss) => c.judge_miss,
         None => c.muted,
     };
@@ -26,14 +27,15 @@ pub fn render_hud(frame: &mut Frame, area: Rect, state: &GameState, theme: &Them
     let line1 = Line::from(vec![
         Span::styled(format!("{:>4}x  ", state.stats.combo), c.accent),
         Span::styled(format!("{:.2}%  ", state.stats.accuracy()), c.primary),
-        Span::styled(format!("{}  ", state.stats.score), c.muted),
+        Span::styled(format!("{:>7}  ", state.stats.score), c.muted),
         Span::styled(judge_label, judge_style),
     ]);
     let line2 = Line::from(vec![
-        Span::styled(format!("{} ", state.stats.perfect), c.judge_perfect),
-        Span::styled(format!("{} ", state.stats.great), c.judge_great),
-        Span::styled(format!("{} ", state.stats.good), c.judge_good),
-        Span::styled(format!("{} ", state.stats.bad), c.judge_bad),
+        Span::styled(format!("{} ", state.stats.max), c.judge_max),
+        Span::styled(format!("{} ", state.stats.n300), c.judge_300),
+        Span::styled(format!("{} ", state.stats.n200), c.judge_200),
+        Span::styled(format!("{} ", state.stats.n100), c.judge_100),
+        Span::styled(format!("{} ", state.stats.n50), c.judge_50),
         Span::styled(format!("{}", state.stats.miss), c.judge_miss),
     ]);
 

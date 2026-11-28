@@ -15,10 +15,16 @@ pub struct ScoreRecord {
     pub score: u64,
     pub accuracy: f32,
     pub max_combo: u32,
-    pub perfect: u32,
-    pub great: u32,
-    pub good: u32,
-    pub bad: u32,
+    #[serde(default, alias = "perfect")]
+    pub max: u32,
+    #[serde(default, alias = "great")]
+    pub n300: u32,
+    #[serde(default, alias = "good")]
+    pub n200: u32,
+    #[serde(default)]
+    pub n100: u32,
+    #[serde(default, alias = "bad")]
+    pub n50: u32,
     pub miss: u32,
     pub grade: String,
     pub played_at: u64,
@@ -84,10 +90,11 @@ impl ScoreBook {
             score: stats.score,
             accuracy: stats.accuracy(),
             max_combo: stats.max_combo,
-            perfect: stats.perfect,
-            great: stats.great,
-            good: stats.good,
-            bad: stats.bad,
+            max: stats.max,
+            n300: stats.n300,
+            n200: stats.n200,
+            n100: stats.n100,
+            n50: stats.n50,
             miss: stats.miss,
             grade: grade_for(stats).to_string(),
             played_at: now_secs(),
@@ -108,19 +115,18 @@ pub fn map_key_for(osu_path: &Path) -> String {
         .into_owned()
 }
 
+/// osu!mania grade thresholds (accuracy-based).
 pub fn grade_for(stats: &ScoreStats) -> &'static str {
-    if stats.miss == 0 && stats.bad == 0 && stats.good == 0 && stats.great == 0 && stats.perfect > 0
-    {
-        return "SS";
-    }
     let acc = stats.accuracy();
-    if acc >= 95.0 {
+    if acc >= 100.0 {
+        "SS"
+    } else if acc > 95.0 {
         "S"
-    } else if acc >= 90.0 {
+    } else if acc > 90.0 {
         "A"
-    } else if acc >= 80.0 {
+    } else if acc > 80.0 {
         "B"
-    } else if acc >= 70.0 {
+    } else if acc > 70.0 {
         "C"
     } else {
         "D"
