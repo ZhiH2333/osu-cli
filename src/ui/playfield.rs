@@ -75,7 +75,7 @@ impl Widget for PlayfieldWidget<'_> {
         for c in 0..keys {
             let x0 = start_x + c as u16 * (col_w + gap);
             let lane_color = self.theme.component.lane_color(c as u8, key_count);
-            let note_color = Color::Rgb(235, 235, 235);
+            let note_color = Color::White;
             let key_down = self.state.keys_down.get(c).copied().unwrap_or(false);
             let lane_bg = if c % 2 == 0 { lane_dim } else { lane_dim2 };
 
@@ -156,7 +156,7 @@ fn draw_note(
     let y_head = time_to_row(note.time_ms, time_ms, height);
     let solid = Style::default().fg(col_color).bg(col_color);
     let head = Style::default()
-        .fg(Color::Rgb(18, 24, 30))
+        .fg(col_color)
         .bg(col_color)
         .add_modifier(Modifier::BOLD);
     if let Some(end) = note.end_ms {
