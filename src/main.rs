@@ -1,3 +1,4 @@
+mod audio;
 mod beatmap;
 mod library;
 mod theme;
