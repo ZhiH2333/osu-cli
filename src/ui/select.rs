@@ -1,5 +1,8 @@
 //! Lazer-inspired song select: cover + personal records | beatmap list.
 
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
 use crossterm::event::{self, Event, KeyCode, KeyEventKind};
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Modifier, Style};
@@ -11,7 +14,10 @@ use ratatui::DefaultTerminal;
 use crate::library::{BeatmapEntry, BeatmapSource};
 use crate::scores::{map_key_for, ScoreBook};
 use crate::theme::Theme;
-use crate::ui::cover::CoverWidget;
+use crate::ui::cover::{CoverCache, CoverWidget};
+
+const COVER_DEBOUNCE: Duration = Duration::from_millis(120);
+const COVER_ROWS: u16 = 8;
 
 pub enum SelectAction {
     Play(usize),
@@ -36,30 +42,73 @@ pub fn run_select(
         state.select(Some(0));
     }
     let mut query = filter.to_string();
+    let mut covers = CoverCache::default();
+    let mut last_move = Instant::now();
+    let mut cover_path: Option<PathBuf> = None;
+    let mut dirty = true;
 
     loop {
-        terminal.draw(|frame| {
-            let root = Layout::default()
-                .direction(Direction::Vertical)
-                .constraints([Constraint::Min(8), Constraint::Length(2)])
-                .split(frame.area());
+        // Settle cover only after scrolling stops briefly.
+        let settled = last_move.elapsed() >= COVER_DEBOUNCE;
+        if settled {
+            let next = selected_cover(entries, &filtered, state.selected());
+            if next != cover_path {
+                cover_path = next;
+                dirty = true;
+            }
+        }
 
-            let panes = Layout::default()
-                .direction(Direction::Horizontal)
-                .constraints([Constraint::Percentage(42), Constraint::Percentage(58)])
-                .split(root[0]);
+        if dirty {
+            let cover_ref = cover_path.as_deref();
+            terminal.draw(|frame| {
+                let root = Layout::default()
+                    .direction(Direction::Vertical)
+                    .constraints([Constraint::Min(8), Constraint::Length(2)])
+                    .split(frame.area());
 
-            render_left_panel(frame, panes[0], entries, &filtered, state.selected(), theme, scores);
-            render_right_panel(frame, panes[1], entries, &filtered, &mut state, &query, theme);
+                let panes = Layout::default()
+                    .direction(Direction::Horizontal)
+                    .constraints([Constraint::Percentage(42), Constraint::Percentage(58)])
+                    .split(root[0]);
 
-            let help = Paragraph::new(Span::styled(
-                "↑/↓  Enter play  Esc back  type filter  Backspace",
-                theme.component.select.muted,
-            ));
-            frame.render_widget(help, root[1]);
-        })?;
+                render_left_panel(
+                    frame,
+                    panes[0],
+                    entries,
+                    &filtered,
+                    state.selected(),
+                    theme,
+                    scores,
+                    &mut covers,
+                    cover_ref,
+                    settled,
+                );
+                render_right_panel(frame, panes[1], entries, &filtered, &mut state, &query, theme);
 
-        if event::poll(std::time::Duration::from_millis(100))? {
+                let help = Paragraph::new(Span::styled(
+                    "↑/↓  Enter play  Esc back  type filter  Backspace",
+                    theme.component.select.muted,
+                ));
+                frame.render_widget(help, root[1]);
+            })?;
+            dirty = false;
+        }
+
+        let wait = if settled {
+            Duration::from_millis(50)
+        } else {
+            COVER_DEBOUNCE.saturating_sub(last_move.elapsed())
+        };
+        if !event::poll(wait)? {
+            if !settled {
+                dirty = true; // trigger cover load after debounce
+            }
+            continue;
+        }
+
+        // Drain a burst of keys so fast scrolling updates selection once per frame.
+        let mut moved = false;
+        while event::poll(Duration::from_millis(0))? {
             let Event::Key(key) = event::read()? else {
                 continue;
             };
@@ -79,12 +128,14 @@ pub fn run_select(
                     let i = state.selected().unwrap_or(0);
                     if i > 0 {
                         state.select(Some(i - 1));
+                        moved = true;
                     }
                 }
                 KeyCode::Down => {
                     let i = state.selected().unwrap_or(0);
                     if i + 1 < filtered.len() {
                         state.select(Some(i + 1));
+                        moved = true;
                     }
                 }
                 KeyCode::Backspace => {
@@ -96,6 +147,8 @@ pub fn run_select(
                         .map(|(i, _)| i)
                         .collect();
                     state.select(if filtered.is_empty() { None } else { Some(0) });
+                    cover_path = None;
+                    moved = true;
                 }
                 KeyCode::Char(ch) => {
                     query.push(ch);
@@ -106,11 +159,26 @@ pub fn run_select(
                         .map(|(i, _)| i)
                         .collect();
                     state.select(if filtered.is_empty() { None } else { Some(0) });
+                    cover_path = None;
+                    moved = true;
                 }
                 _ => {}
             }
         }
+        if moved {
+            last_move = Instant::now();
+            dirty = true;
+        }
     }
+}
+
+fn selected_cover(
+    entries: &[BeatmapEntry],
+    filtered: &[usize],
+    selected: Option<usize>,
+) -> Option<PathBuf> {
+    let idx = selected.and_then(|s| filtered.get(s).copied())?;
+    entries.get(idx)?.cover_path.clone()
 }
 
 fn render_left_panel(
@@ -121,6 +189,9 @@ fn render_left_panel(
     selected: Option<usize>,
     theme: &Theme,
     scores: &ScoreBook,
+    covers: &mut CoverCache,
+    cover_path: Option<&std::path::Path>,
+    settled: bool,
 ) {
     let block = Block::default()
         .borders(Borders::ALL)
@@ -141,17 +212,33 @@ fn render_left_panel(
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Length(10),
+            Constraint::Length(COVER_ROWS),
             Constraint::Length(5),
             Constraint::Min(4),
         ])
         .split(inner);
 
+    let cover_area = chunks[0];
+    let cached = if settled {
+        cover_path.and_then(|p| covers.get_or_load(p, cover_area.width, cover_area.height))
+    } else {
+        None
+    };
+    let label = if settled {
+        if cover_path.is_some() {
+            "cover?"
+        } else {
+            "no cover"
+        }
+    } else {
+        "…"
+    };
     frame.render_widget(
         CoverWidget {
-            path: e.cover_path.as_deref(),
+            cached,
+            label,
         },
-        chunks[0],
+        cover_area,
     );
 
     let taps = e.note_count.saturating_sub(e.hold_count);
@@ -182,11 +269,15 @@ fn render_left_panel(
 
     let key = map_key_for(&e.osu_path);
     let records = scores.records_for(&key);
+    let title_fg = theme
+        .component
+        .select
+        .title
+        .fg
+        .unwrap_or(ratatui::style::Color::Cyan);
     let mut lines: Vec<Line> = vec![Line::from(Span::styled(
         "Personal Records",
-        Style::default()
-            .fg(theme.component.select.title.fg.unwrap_or_default())
-            .add_modifier(Modifier::BOLD),
+        Style::default().fg(title_fg).add_modifier(Modifier::BOLD),
     ))];
     if records.is_empty() {
         lines.push(Line::from(Span::styled(
@@ -196,26 +287,14 @@ fn render_left_panel(
     } else {
         for (i, r) in records.iter().take(12).enumerate() {
             lines.push(Line::from(vec![
-                Span::styled(
-                    format!("#{:<3}", i + 1),
-                    theme.component.select.muted,
-                ),
-                Span::styled(
-                    format!("{:>3}  ", r.grade),
-                    grade_style(theme, &r.grade),
-                ),
-                Span::styled(
-                    format!("{:>8}  ", r.score),
-                    theme.component.select.normal,
-                ),
+                Span::styled(format!("#{:<3}", i + 1), theme.component.select.muted),
+                Span::styled(format!("{:>3}  ", r.grade), grade_style(theme, &r.grade)),
+                Span::styled(format!("{:>8}  ", r.score), theme.component.select.normal),
                 Span::styled(
                     format!("{:>6.2}%  ", r.accuracy),
                     theme.component.select.muted,
                 ),
-                Span::styled(
-                    format!("{}x", r.max_combo),
-                    theme.component.select.muted,
-                ),
+                Span::styled(format!("{}x", r.max_combo), theme.component.select.muted),
             ]));
         }
     }

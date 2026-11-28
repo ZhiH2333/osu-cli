@@ -1,16 +1,59 @@
-//! Half-block album cover renderer for the select panel.
+//! Cached half-block album cover renderer.
 
-use std::path::Path;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 
 use image::imageops::FilterType;
-use image::RgbaImage;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Color;
 use ratatui::widgets::Widget;
 
+const MAX_CACHE: usize = 48;
+
+#[derive(Clone)]
+pub struct CachedCover {
+    width: u16,
+    height: u16,
+    /// Row-major (fg, bg) for ▀ cells.
+    cells: Vec<(Color, Color)>,
+}
+
+#[derive(Default)]
+pub struct CoverCache {
+    entries: HashMap<PathBuf, CachedCover>,
+    order: Vec<PathBuf>,
+}
+
+impl CoverCache {
+    pub fn get_or_load(&mut self, path: &Path, width: u16, height: u16) -> Option<&CachedCover> {
+        if width == 0 || height == 0 {
+            return None;
+        }
+        let key = path.to_path_buf();
+        let needs = match self.entries.get(&key) {
+            Some(c) => c.width != width || c.height != height,
+            None => true,
+        };
+        if needs {
+            let loaded = load_cover(path, width, height)?;
+            if self.entries.len() >= MAX_CACHE {
+                if let Some(old) = self.order.first().cloned() {
+                    self.entries.remove(&old);
+                    self.order.remove(0);
+                }
+            }
+            self.entries.insert(key.clone(), loaded);
+            self.order.retain(|p| p != &key);
+            self.order.push(key.clone());
+        }
+        self.entries.get(&key)
+    }
+}
+
 pub struct CoverWidget<'a> {
-    pub path: Option<&'a Path>,
+    pub cached: Option<&'a CachedCover>,
+    pub label: &'a str,
 }
 
 impl Widget for CoverWidget<'_> {
@@ -18,41 +61,50 @@ impl Widget for CoverWidget<'_> {
         if area.width == 0 || area.height == 0 {
             return;
         }
-        let Some(path) = self.path else {
-            fill_placeholder(area, buf, "no cover");
+        let Some(cached) = self.cached else {
+            fill_placeholder(area, buf, self.label);
             return;
         };
-        let Ok(img) = image::open(path) else {
-            fill_placeholder(area, buf, "cover?");
-            return;
-        };
-        let w = area.width as u32;
-        let h = (area.height as u32).saturating_mul(2).max(2);
-        let rgba = img
-            .resize_exact(w, h, FilterType::Triangle)
-            .to_rgba8();
-        paint_halfblocks(area, buf, &rgba);
-    }
-}
-
-fn paint_halfblocks(area: Rect, buf: &mut Buffer, img: &RgbaImage) {
-    for row in 0..area.height {
-        for col in 0..area.width {
-            let x = col as u32;
-            let y_top = row as u32 * 2;
-            let y_bot = y_top + 1;
-            let top = pixel(img, x, y_top);
-            let bot = pixel(img, x, y_bot);
-            if let Some(cell) = buf.cell_mut((area.x + col, area.y + row)) {
-                cell.set_symbol("▀");
-                cell.set_fg(top);
-                cell.set_bg(bot);
+        let w = area.width.min(cached.width);
+        let h = area.height.min(cached.height);
+        for row in 0..h {
+            for col in 0..w {
+                let idx = row as usize * cached.width as usize + col as usize;
+                let Some(&(fg, bg)) = cached.cells.get(idx) else {
+                    continue;
+                };
+                if let Some(cell) = buf.cell_mut((area.x + col, area.y + row)) {
+                    cell.set_symbol("▀");
+                    cell.set_fg(fg);
+                    cell.set_bg(bg);
+                }
             }
         }
     }
 }
 
-fn pixel(img: &RgbaImage, x: u32, y: u32) -> Color {
+fn load_cover(path: &Path, width: u16, height: u16) -> Option<CachedCover> {
+    let img = image::open(path).ok()?;
+    let w = width as u32;
+    let h = (height as u32).saturating_mul(2).max(2);
+    let rgba = img.resize_exact(w, h, FilterType::Triangle).to_rgba8();
+    let mut cells = Vec::with_capacity(width as usize * height as usize);
+    for row in 0..height {
+        for col in 0..width {
+            let x = col as u32;
+            let y_top = row as u32 * 2;
+            let y_bot = y_top + 1;
+            cells.push((pixel(&rgba, x, y_top), pixel(&rgba, x, y_bot)));
+        }
+    }
+    Some(CachedCover {
+        width,
+        height,
+        cells,
+    })
+}
+
+fn pixel(img: &image::RgbaImage, x: u32, y: u32) -> Color {
     if x >= img.width() || y >= img.height() {
         return Color::Rgb(18, 18, 22);
     }
@@ -60,7 +112,8 @@ fn pixel(img: &RgbaImage, x: u32, y: u32) -> Color {
     if p[3] < 16 {
         return Color::Rgb(18, 18, 22);
     }
-    Color::Rgb(p[0], p[1], p[2])
+    // Quantize to cut unique SGR sequences flooding the terminal.
+    Color::Rgb(p[0] & !0x0F, p[1] & !0x0F, p[2] & !0x0F)
 }
 
 fn fill_placeholder(area: Rect, buf: &mut Buffer, label: &str) {
