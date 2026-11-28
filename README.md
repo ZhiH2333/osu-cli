@@ -33,6 +33,11 @@ mania-cli play --offset 20
 # Import an .osz into the app library (guaranteed sibling audio)
 mania-cli import ./map.osz
 
+# Copy mania sets from osu!(lazer) → library/Lazer/ (hardlink; needs realm tool)
+mania-cli import-lazer
+mania-cli import-lazer --copy
+mania-cli import-lazer --lazer "$HOME/Library/Application Support/osu"
+
 # Config
 mania-cli config
 mania-cli config --offset 15
@@ -50,6 +55,7 @@ Lazer-inspired hub:
 | Key | Action |
 |-----|--------|
 | `P` / Enter | Solo → song select |
+| `L` | Copy Lazer → `library/Lazer/` |
 | `O` | Settings (offset, 4K keys, include_lazer) |
 | Esc | Exit |
 
@@ -84,11 +90,13 @@ If the tool is missing, mania-cli falls back to duration heuristics. See [tools/
 
 ## How beatmaps are found
 
-1. **App library** — maps from `mania-cli import` (recommended when audio is missing)
+1. **App library** — maps from `mania-cli import` / `import-lazer` (recommended; sibling audio)
 2. **Classic Songs** — `--songs` or `config.songs_dir`
 3. **osu!(lazer)** — scans `files/` for mania `.osu`, resolves audio via realm file map (preferred) or heuristics
 
-If a lazer map shows `audio:missing`, import the `.osz` instead.
+`import-lazer` / main-menu **Copy Lazer** materialises mania sets as classic folders under `library/Lazer/` (hardlink from hashed `files/`). Re-runs skip existing folders. Requires the built `lazer-realm-audio` tool (`export-sets` mode).
+
+If a lazer map shows `audio:missing`, use **Copy Lazer** or import the `.osz` instead.
 
 ## Notes
 

@@ -11,13 +11,19 @@ use crate::theme::Theme;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MainAction {
     Solo,
+    CopyLazer,
     Settings,
     Quit,
 }
 
 pub fn run_main_menu(terminal: &mut DefaultTerminal, theme: &Theme) -> std::io::Result<MainAction> {
-    let mut cursor = 0usize; // 0 Solo, 1 Settings, 2 Exit
-    let items = ["Solo", "Settings", "Exit"];
+    let mut cursor = 0usize;
+    let items = [
+        ("Solo", "P"),
+        ("Copy Lazer", "L"),
+        ("Settings", "O"),
+        ("Exit", "Esc"),
+    ];
 
     loop {
         terminal.draw(|frame| {
@@ -52,21 +58,16 @@ pub fn run_main_menu(terminal: &mut DefaultTerminal, theme: &Theme) -> std::io::
             let lines: Vec<Line> = items
                 .iter()
                 .enumerate()
-                .map(|(i, label)| {
+                .map(|(i, (label, key))| {
                     let prefix = if i == cursor { "▶ " } else { "  " };
                     let style = if i == cursor {
                         theme.component.select.selected
                     } else {
                         theme.component.select.normal
                     };
-                    let hint = match i {
-                        0 => "  (P / Enter)",
-                        1 => "  (O)",
-                        _ => "  (Esc)",
-                    };
                     Line::from(vec![
                         Span::styled(format!("{prefix}{label}"), style),
-                        Span::styled(hint, theme.component.select.muted),
+                        Span::styled(format!("  ({key})"), theme.component.select.muted),
                     ])
                 })
                 .collect();
@@ -95,6 +96,7 @@ pub fn run_main_menu(terminal: &mut DefaultTerminal, theme: &Theme) -> std::io::
         match key.code {
             KeyCode::Esc => return Ok(MainAction::Quit),
             KeyCode::Char('p') | KeyCode::Char('P') => return Ok(MainAction::Solo),
+            KeyCode::Char('l') | KeyCode::Char('L') => return Ok(MainAction::CopyLazer),
             KeyCode::Char('o') | KeyCode::Char('O') => return Ok(MainAction::Settings),
             KeyCode::Up => {
                 cursor = cursor.saturating_sub(1);
@@ -107,10 +109,79 @@ pub fn run_main_menu(terminal: &mut DefaultTerminal, theme: &Theme) -> std::io::
             KeyCode::Enter => {
                 return Ok(match cursor {
                     0 => MainAction::Solo,
-                    1 => MainAction::Settings,
+                    1 => MainAction::CopyLazer,
+                    2 => MainAction::Settings,
                     _ => MainAction::Quit,
                 });
             }
+            _ => {}
+        }
+    }
+}
+
+/// Blocking progress screen for Copy Lazer (caller drives work between redraws).
+pub fn draw_copy_lazer_status(
+    terminal: &mut DefaultTerminal,
+    theme: &Theme,
+    lines: &[String],
+    done: bool,
+) -> std::io::Result<()> {
+    terminal.draw(|frame| {
+        let area = frame.area();
+        let chunks = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([
+                Constraint::Length(3),
+                Constraint::Min(5),
+                Constraint::Length(2),
+            ])
+            .split(area);
+
+        let title = Paragraph::new(Line::from(Span::styled(
+            "Copy Lazer → library/Lazer",
+            theme.component.select.title,
+        )))
+        .alignment(Alignment::Center)
+        .block(Block::default().borders(Borders::BOTTOM));
+        frame.render_widget(title, chunks[0]);
+
+        let body: Vec<Line> = lines
+            .iter()
+            .map(|l| Line::from(Span::styled(l.as_str(), theme.component.select.normal)))
+            .collect();
+        frame.render_widget(
+            Paragraph::new(body).block(Block::default().borders(Borders::ALL).title("status")),
+            chunks[1],
+        );
+
+        let footer = if done {
+            "Enter / Esc  back to menu"
+        } else {
+            "working…"
+        };
+        frame.render_widget(
+            Paragraph::new(Span::styled(footer, theme.component.select.muted))
+                .alignment(Alignment::Center),
+            chunks[2],
+        );
+    })?;
+    Ok(())
+}
+
+/// Wait for Enter/Esc after a finished Copy Lazer run.
+pub fn wait_copy_lazer_dismiss() -> std::io::Result<()> {
+    loop {
+        if !event::poll(std::time::Duration::from_millis(100))? {
+            continue;
+        }
+        let Event::Key(key) = event::read()? else {
+            continue;
+        };
+        if key.kind != KeyEventKind::Press {
+            continue;
+        }
+        match key.code {
+            KeyCode::Enter | KeyCode::Esc => return Ok(()),
             _ => {}
         }
     }

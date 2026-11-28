@@ -15,11 +15,13 @@ use crate::beatmap::parse_osu_file;
 use crate::config::Config;
 use crate::library::classic::resolve_sibling_audio;
 use crate::library::{
-    import_osz, scan_lazer_mania, scan_playable_library, BeatmapEntry, LazerStore,
+    import_lazer_maps, import_osz, scan_lazer_mania, scan_playable_library, BeatmapEntry,
+    LazerStore,
 };
 use crate::theme::Theme;
 use crate::ui::{
-    load_and_play, run_main_menu, run_select, run_settings, MainAction, PlayOptions, SelectAction,
+    draw_copy_lazer_status, load_and_play, run_main_menu, run_select, run_settings,
+    wait_copy_lazer_dismiss, MainAction, PlayOptions, SelectAction,
 };
 
 #[derive(Debug, Parser)]
@@ -56,6 +58,15 @@ pub enum Commands {
     /// Import an `.osz` into the local library
     Import {
         osz: PathBuf,
+    },
+    /// Copy mania sets from osu!(lazer) into `library/Lazer/` (hardlink)
+    ImportLazer {
+        /// Force file copy instead of hardlink
+        #[arg(long)]
+        copy: bool,
+        /// Lazer data dir (default: config.lazer_dir)
+        #[arg(long)]
+        lazer: Option<PathBuf>,
     },
     /// Show or update config
     Config {
@@ -119,6 +130,27 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
         Commands::Import { osz } => {
             let dest = import_osz(&osz)?;
             println!("imported to {}", dest.display());
+        }
+        Commands::ImportLazer { copy, lazer } => {
+            if let Some(l) = lazer {
+                config.lazer_dir = l;
+            }
+            let stats = import_lazer_maps(&config.lazer_dir, copy, |msg| {
+                eprintln!("{msg}");
+            })?;
+            println!(
+                "imported {} set(s), skipped {}, linked {}, copied {}, missing blobs {}, errors {}",
+                stats.imported,
+                stats.skipped,
+                stats.files_linked,
+                stats.files_copied,
+                stats.missing,
+                stats.errors
+            );
+            println!(
+                "library: {}",
+                crate::library::paths::library_lazer_dir()?.display()
+            );
         }
         Commands::Config {
             offset,
@@ -227,6 +259,9 @@ fn play_command(config: &mut Config, target: Option<&str>) -> anyhow::Result<()>
                 MainAction::Settings => {
                     run_settings(terminal, &theme, config)?;
                 }
+                MainAction::CopyLazer => {
+                    run_copy_lazer(terminal, &theme, config)?;
+                }
                 MainAction::Solo => {
                     let entries = gather_entries(config)?;
                     if entries.is_empty() {
@@ -260,6 +295,40 @@ fn play_command(config: &mut Config, target: Option<&str>) -> anyhow::Result<()>
             }
         }
     })
+}
+
+fn run_copy_lazer(
+    terminal: &mut ratatui::DefaultTerminal,
+    theme: &Theme,
+    config: &Config,
+) -> anyhow::Result<()> {
+    let mut lines: Vec<String> = vec!["starting…".into()];
+    draw_copy_lazer_status(terminal, theme, &lines, false)?;
+
+    let result = import_lazer_maps(&config.lazer_dir, false, |msg| {
+        lines.push(msg.to_string());
+        if lines.len() > 36 {
+            let drop = lines.len() - 36;
+            lines.drain(0..drop);
+        }
+        let _ = draw_copy_lazer_status(terminal, theme, &lines, false);
+    });
+
+    match result {
+        Ok(stats) => lines.push(format!(
+            "done: imported {} · skipped {} · linked {} · copied {} · missing {} · errors {}",
+            stats.imported,
+            stats.skipped,
+            stats.files_linked,
+            stats.files_copied,
+            stats.missing,
+            stats.errors
+        )),
+        Err(e) => lines.push(format!("failed: {e}")),
+    }
+    draw_copy_lazer_status(terminal, theme, &lines, true)?;
+    wait_copy_lazer_dismiss()?;
+    Ok(())
 }
 
 fn resolve_audio_for_entry_path(
