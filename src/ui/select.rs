@@ -1,4 +1,4 @@
-//! Beatmap select list UI.
+//! Beatmap select list UI with detail panel.
 
 use crossterm::event::{self, Event, KeyCode, KeyEventKind};
 use ratatui::layout::{Constraint, Direction, Layout};
@@ -6,12 +6,13 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, List, ListItem, ListState, Paragraph};
 use ratatui::DefaultTerminal;
 
-use crate::library::BeatmapEntry;
+use crate::library::{BeatmapEntry, BeatmapSource};
 use crate::theme::Theme;
 
 pub enum SelectAction {
     Play(usize),
-    Quit,
+    /// Return to main menu (when entered from menu).
+    Back,
 }
 
 pub fn run_select(
@@ -39,6 +40,7 @@ pub fn run_select(
                 .constraints([
                     Constraint::Length(3),
                     Constraint::Min(5),
+                    Constraint::Length(7),
                     Constraint::Length(2),
                 ])
                 .split(frame.area());
@@ -73,11 +75,14 @@ pub fn run_select(
                 .highlight_style(theme.component.select.selected);
             frame.render_stateful_widget(list, chunks[1], &mut state);
 
+            let detail = selected_detail(entries, &filtered, state.selected(), theme);
+            frame.render_widget(detail, chunks[2]);
+
             let help = Paragraph::new(Span::styled(
-                "↑/↓ move  Enter play  Esc quit  type to filter  Backspace erase",
+                "↑/↓ move  Enter play  Esc back  type to filter  Backspace erase",
                 theme.component.select.muted,
             ));
-            frame.render_widget(help, chunks[2]);
+            frame.render_widget(help, chunks[3]);
         })?;
 
         if event::poll(std::time::Duration::from_millis(100))? {
@@ -88,7 +93,7 @@ pub fn run_select(
                 continue;
             }
             match key.code {
-                KeyCode::Esc => return Ok(SelectAction::Quit),
+                KeyCode::Esc => return Ok(SelectAction::Back),
                 KeyCode::Enter => {
                     if let Some(sel) = state.selected() {
                         if let Some(&idx) = filtered.get(sel) {
@@ -132,4 +137,46 @@ pub fn run_select(
             }
         }
     }
+}
+
+fn selected_detail(
+    entries: &[BeatmapEntry],
+    filtered: &[usize],
+    selected: Option<usize>,
+    theme: &Theme,
+) -> Paragraph<'static> {
+    let Some(sel) = selected else {
+        return Paragraph::new(Span::styled(
+            "no selection",
+            theme.component.select.muted,
+        ))
+        .block(Block::default().borders(Borders::ALL).title("detail"));
+    };
+    let Some(&idx) = filtered.get(sel) else {
+        return Paragraph::new(Span::styled(
+            "no selection",
+            theme.component.select.muted,
+        ))
+        .block(Block::default().borders(Borders::ALL).title("detail"));
+    };
+    let e = &entries[idx];
+    let source = match e.source {
+        BeatmapSource::Library => "Library",
+        BeatmapSource::Songs => "Songs",
+        BeatmapSource::Lazer => "Lazer",
+    };
+    let audio = if e.audio_available() {
+        "audio:ok"
+    } else {
+        "audio:missing"
+    };
+    let lines = vec![
+        Line::from(format!("{} - {}", e.artist, e.title)),
+        Line::from(format!("[{}]  by {}", e.version, e.creator)),
+        Line::from(format!(
+            "{}K  OD{:.1}  notes:{}  {}  {}",
+            e.key_count, e.overall_difficulty, e.note_count, audio, source
+        )),
+    ];
+    Paragraph::new(lines).block(Block::default().borders(Borders::ALL).title("detail"))
 }
