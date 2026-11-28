@@ -4,6 +4,7 @@ mod cli;
 mod config;
 mod game;
 mod library;
+mod scores;
 mod theme;
 mod ui;
 
