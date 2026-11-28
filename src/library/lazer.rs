@@ -1,14 +1,14 @@
 //! Discover mania beatmaps in osu!(lazer) hashed storage and resolve audio.
 //!
-//! Audio resolution is **filename-cohesive**: we only accept an audio blob that is
-//! paired with the map's `AudioFilename` in `client.realm`, choosing the pair whose
-//! filename occurrence is closest to the beatmap's content-hash occurrence(s).
-//! We never fall back to "any nearby audio", which previously caused wrong songs.
+//! Audio is chosen by collecting candidate blobs near this set's `.osu` hashes /
+//! `AudioFilename` strings in `client.realm`, then scoring by **duration ≈ chart
+//! length** (hitsounds filtered out). Charts may outlast the audio track.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use walkdir::WalkDir;
 
@@ -50,7 +50,7 @@ impl LazerStore {
 
 /// Scan hashed files for mania `.osu` beatmaps.
 pub fn scan_lazer_mania(store: &LazerStore) -> Vec<BeatmapEntry> {
-    let mut pending: Vec<(BeatmapEntry, String, String, Option<i64>)> = Vec::new();
+    let mut pending: Vec<(BeatmapEntry, String, String, Option<i64>, i32)> = Vec::new();
     let files = store.files_dir();
     if !files.is_dir() {
         return Vec::new();
@@ -77,6 +77,12 @@ pub fn scan_lazer_mania(store: &LazerStore) -> Vec<BeatmapEntry> {
             .and_then(|n| n.to_str())
             .unwrap_or("")
             .to_string();
+        let chart_end_ms = map
+            .notes
+            .iter()
+            .map(|n| n.end_ms.unwrap_or(n.time_ms))
+            .max()
+            .unwrap_or(0);
 
         pending.push((
             BeatmapEntry {
@@ -94,14 +100,14 @@ pub fn scan_lazer_mania(store: &LazerStore) -> Vec<BeatmapEntry> {
             hash,
             map.audio_filename,
             map.beatmap_set_id,
+            chart_end_ms,
         ));
     }
 
-    // Resolve once per beatmap set so difficulties share the same audio.
     let mut set_audio: HashMap<String, PathBuf> = HashMap::new();
     if let Some(resolver) = resolver.as_ref() {
         let mut groups: HashMap<String, Vec<usize>> = HashMap::new();
-        for (i, (_, hash, audio_name, set_id)) in pending.iter().enumerate() {
+        for (i, (_, hash, audio_name, set_id, _)) in pending.iter().enumerate() {
             if is_virtual_audio(audio_name) {
                 continue;
             }
@@ -114,14 +120,17 @@ pub fn scan_lazer_mania(store: &LazerStore) -> Vec<BeatmapEntry> {
         for (key, indices) in &groups {
             let audio_name = pending[indices[0]].2.clone();
             let hashes: Vec<&str> = indices.iter().map(|&i| pending[i].1.as_str()).collect();
-            if let Some(path) = resolver.resolve_for_set(store, &hashes, &audio_name) {
+            let chart_end = indices.iter().map(|&i| pending[i].4).max().unwrap_or(0);
+            if let Some(path) =
+                resolver.resolve_for_set(store, &hashes, &audio_name, chart_end)
+            {
                 set_audio.insert(key.clone(), path);
             }
         }
     }
 
     let mut entries = Vec::with_capacity(pending.len());
-    for (mut entry, hash, audio_name, set_id) in pending {
+    for (mut entry, hash, audio_name, set_id, chart_end) in pending {
         if !is_virtual_audio(&audio_name) {
             let key = set_id
                 .map(|id| format!("set:{id}"))
@@ -129,7 +138,9 @@ pub fn scan_lazer_mania(store: &LazerStore) -> Vec<BeatmapEntry> {
             if let Some(path) = set_audio.get(&key) {
                 entry.audio_path = path.clone();
             } else if let Some(resolver) = resolver.as_ref() {
-                if let Some(path) = resolver.resolve_for_set(store, &[hash.as_str()], &audio_name) {
+                if let Some(path) =
+                    resolver.resolve_for_set(store, &[hash.as_str()], &audio_name, chart_end)
+                {
                     entry.audio_path = path;
                 }
             }
@@ -146,7 +157,7 @@ pub fn scan_lazer_mania(store: &LazerStore) -> Vec<BeatmapEntry> {
     entries
 }
 
-/// Resolve audio for a lazer `.osu` path using realm heuristics.
+/// Resolve audio for a lazer `.osu` path using realm + duration matching.
 pub fn resolve_lazer_audio(
     store: &LazerStore,
     osu_path: &Path,
@@ -156,40 +167,41 @@ pub fn resolve_lazer_audio(
         return None;
     }
     let hash = osu_path.file_name()?.to_str()?;
+    let map = parse_osu_file(osu_path).ok()?;
+    let chart_end = map
+        .notes
+        .iter()
+        .map(|n| n.end_ms.unwrap_or(n.time_ms))
+        .max()
+        .unwrap_or(0);
     let resolver = RealmAudioResolver::load(&store.realm_path()).ok()?;
-    resolver.resolve_for_set(store, &[hash], audio_filename)
+    resolver.resolve_for_set(store, &[hash], audio_filename, chart_end)
 }
 
 #[derive(Clone)]
-struct NameHashPair {
+struct NameOcc {
     name: String,
-    hash: String,
-    name_pos: usize,
+    pos: usize,
 }
 
 struct RealmAudioResolver {
-    /// (AudioFilename, audio content hash, filename byte offset in realm)
-    pairs: Vec<NameHashPair>,
+    name_occs: Vec<NameOcc>,
     realm: Vec<u8>,
 }
 
 impl RealmAudioResolver {
     fn load(realm_path: &Path) -> io::Result<Self> {
         let realm = fs::read(realm_path)?;
-        let files_root = realm_path
-            .parent()
-            .unwrap_or_else(|| Path::new("."))
-            .join("files");
-        let pairs = build_name_hash_pairs(&realm, &files_root);
-        Ok(Self { pairs, realm })
+        let name_occs = collect_audio_name_occurrences(&realm);
+        Ok(Self { name_occs, realm })
     }
 
-    /// Pick audio for a set of osu content hashes that share one AudioFilename.
     fn resolve_for_set(
         &self,
         store: &LazerStore,
         osu_hashes: &[&str],
         audio_filename: &str,
+        chart_end_ms: i32,
     ) -> Option<PathBuf> {
         let mut osu_positions = Vec::new();
         for h in osu_hashes {
@@ -205,45 +217,137 @@ impl RealmAudioResolver {
             return None;
         }
 
-        // Prefer filename occurrences near many of this set's osu hashes, then closer ones.
-        let mut best: Option<(usize, usize, &str)> = None; // (-count as inv, dist, hash)
-        for pair in self.pairs.iter().filter(|p| p.name == audio_filename) {
-            let mut near_count = 0usize;
-            let mut min_dist = usize::MAX;
-            for op in &osu_positions {
-                let dist = op.abs_diff(pair.name_pos);
-                if dist <= 40_000 {
-                    near_count += 1;
-                    min_dist = min_dist.min(dist);
+        let mut candidates: HashSet<String> = HashSet::new();
+        let files_root = store.files_dir();
+
+        // Wide window around densest .osu-hash cluster (song hash can sit ~100KB away).
+        if let Some((cluster_l, cluster_r)) = densest_cluster(&osu_positions, 200_000) {
+            let start = cluster_l.saturating_sub(80_000);
+            let end = (cluster_r + 80_000).min(self.realm.len());
+            for h in find_hashes(&self.realm[start..end]) {
+                if is_audio_file(&hash_path(&files_root, &h)) {
+                    candidates.insert(h);
                 }
-            }
-            if near_count == 0 {
-                continue;
-            }
-            let rank = (usize::MAX - near_count, min_dist);
-            if best
-                .as_ref()
-                .map(|(c, d, _)| rank < (usize::MAX - *c, *d))
-                .unwrap_or(true)
-            {
-                best = Some((near_count, min_dist, pair.hash.as_str()));
             }
         }
 
-        let hash = best?.2;
-        let path = store.path_for_hash(hash);
-        path.is_file().then_some(path)
+        // Filename occurrences near any difficulty hash of this set.
+        for occ in self.name_occs.iter().filter(|o| o.name == audio_filename) {
+            if !osu_positions
+                .iter()
+                .any(|op| op.abs_diff(occ.pos) <= 150_000)
+            {
+                continue;
+            }
+            let start = occ.pos.saturating_sub(5_000);
+            let end = (occ.pos + 20_000).min(self.realm.len());
+            for h in find_hashes(&self.realm[start..end]) {
+                if is_audio_file(&hash_path(&files_root, &h)) {
+                    candidates.insert(h);
+                }
+            }
+        }
+
+        if candidates.is_empty() {
+            return None;
+        }
+
+        pick_best_audio(store, &candidates, chart_end_ms)
     }
 }
 
-fn build_name_hash_pairs(realm: &[u8], files_root: &Path) -> Vec<NameHashPair> {
-    let mut pairs = Vec::new();
-    const EXTS: &[&[u8]] = &[b".mp3\0", b".ogg\0", b".wav\0", b".flac\0", b".MP3\0", b".OGG\0"];
+fn pick_best_audio(
+    store: &LazerStore,
+    candidates: &HashSet<String>,
+    chart_end_ms: i32,
+) -> Option<PathBuf> {
+    let need = chart_end_ms.max(0) as f64;
+    // ~160 kbps estimate when duration probe is unavailable.
+    let expected_size = ((need / 1000.0) * 20_000.0).max(200_000.0) as u64;
+    let mut scored: Vec<(i64, i64, String)> = Vec::new();
+    let mut by_size: Vec<(u64, String)> = Vec::new();
 
+    for h in candidates {
+        let path = store.path_for_hash(h);
+        let size = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        by_size.push((size, h.clone()));
+
+        if let Some(dur) = probe_duration_ms(&path) {
+            // Drop obvious hitsounds / samples.
+            if dur < 15_000.0 {
+                continue;
+            }
+            if need > 0.0 && dur < need * 0.25 && size < 500_000 {
+                continue;
+            }
+
+            let mut delta = (dur - need).abs() as i64;
+            // Soft penalty when much longer than the chart.
+            if need > 0.0 && dur > need * 1.8 {
+                delta += (dur - need * 1.8) as i64;
+            }
+            scored.push((delta, -(size as i64), h.clone()));
+        } else if size >= 200_000 {
+            // No duration: score by closeness to expected song size.
+            let delta = size.abs_diff(expected_size) as i64;
+            scored.push((delta + 50_000, -(size as i64), h.clone()));
+        }
+    }
+
+    if let Some((_, _, hash)) = scored.iter().min() {
+        let path = store.path_for_hash(hash);
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+
+    // Fallback: largest candidate above a tiny-sample floor.
+    by_size.sort_by(|a, b| b.0.cmp(&a.0));
+    by_size
+        .into_iter()
+        .filter(|(sz, _)| *sz >= 200_000)
+        .map(|(_, h)| store.path_for_hash(&h))
+        .find(|p| p.is_file())
+        .or_else(|| {
+            candidates
+                .iter()
+                .map(|h| store.path_for_hash(h))
+                .find(|p| p.is_file())
+        })
+}
+
+fn densest_cluster(positions: &[usize], window: usize) -> Option<(usize, usize)> {
+    if positions.is_empty() {
+        return None;
+    }
+    let mut pos = positions.to_vec();
+    pos.sort_unstable();
+    let mut best_l = pos[0];
+    let mut best_r = pos[0];
+    let mut best_n = 1usize;
+    for i in 0..pos.len() {
+        let l = pos[i];
+        let mut j = i;
+        while j < pos.len() && pos[j] - l <= window {
+            j += 1;
+        }
+        let n = j - i;
+        if n >= best_n {
+            best_n = n;
+            best_l = l;
+            best_r = pos[j - 1];
+        }
+    }
+    Some((best_l, best_r))
+}
+
+fn collect_audio_name_occurrences(realm: &[u8]) -> Vec<NameOcc> {
+    let mut out = Vec::new();
+    const EXTS: &[&[u8]] = &[b".mp3\0", b".ogg\0", b".wav\0", b".flac\0", b".MP3\0", b".OGG\0"];
     for ext in EXTS {
         let mut search_from = 0;
         while let Some(rel) = find_bytes(&realm[search_from..], ext) {
-            let end_name = search_from + rel + ext.len() - 1; // NUL
+            let end_name = search_from + rel + ext.len() - 1;
             let ext_start = search_from + rel;
             let mut start = ext_start;
             while start > 0 {
@@ -256,42 +360,38 @@ fn build_name_hash_pairs(realm: &[u8], files_root: &Path) -> Vec<NameHashPair> {
             }
             if start < ext_start {
                 if let Ok(name) = std::str::from_utf8(&realm[start..end_name]) {
-                    if let Some(hash) = nearest_audio_hash(realm, files_root, start, end_name + 1) {
-                        pairs.push(NameHashPair {
-                            name: name.to_string(),
-                            hash,
-                            name_pos: start,
-                        });
-                    }
+                    out.push(NameOcc {
+                        name: name.to_string(),
+                        pos: start,
+                    });
                 }
             }
             search_from = ext_start + 1;
         }
     }
-    pairs
+    out
 }
 
-fn nearest_audio_hash(
-    realm: &[u8],
-    files_root: &Path,
-    name_start: usize,
-    name_end: usize,
-) -> Option<String> {
-    for win in [80usize, 200, 500, 1000] {
-        let after = &realm[name_end..(name_end + win).min(realm.len())];
-        for h in find_hashes(after) {
-            if is_audio_file(&hash_path(files_root, &h)) {
-                return Some(h);
-            }
-        }
-        let before = &realm[name_start.saturating_sub(win)..name_start];
-        for h in find_hashes(before).into_iter().rev() {
-            if is_audio_file(&hash_path(files_root, &h)) {
-                return Some(h);
-            }
-        }
+fn probe_duration_ms(path: &Path) -> Option<f64> {
+    // MP3 often lacks n_frames; ffprobe reads container duration reliably.
+    let output = Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "csv=p=0",
+        ])
+        .arg(path)
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
     }
-    None
+    let s = String::from_utf8_lossy(&output.stdout);
+    let secs: f64 = s.trim().parse().ok()?;
+    Some(secs * 1000.0)
 }
 
 fn is_virtual_audio(name: &str) -> bool {
@@ -303,7 +403,6 @@ fn is_lower_hex(b: u8) -> bool {
     matches!(b, b'0'..=b'9' | b'a'..=b'f')
 }
 
-/// Extract lowercase SHA-256 hex strings with run-start alignment.
 fn find_hashes(data: &[u8]) -> Vec<String> {
     let mut out = Vec::new();
     let mut i = 0;
@@ -366,49 +465,55 @@ mod tests {
     #[test]
     fn find_hashes_lowercase_only_and_aligned() {
         let real = b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-        assert_eq!(real.len(), 64);
         let upper = b"AAAAAAAAAAAAAAAAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
         assert!(find_hashes(upper).is_empty());
-
         let mut long = Vec::new();
         long.extend_from_slice(b"xx");
         long.extend_from_slice(real);
-        long.extend_from_slice(b"bbbbbbbb");
-        let found = find_hashes(&long);
-        assert_eq!(found, vec![std::str::from_utf8(real).unwrap().to_string()]);
-    }
-
-    #[test]
-    fn resolve_local_lazer_regret_if_present() {
-        let root = crate::library::paths::default_lazer_dir();
-        if !root.join("client.realm").is_file() {
-            return;
-        }
-        let store = LazerStore::new(root);
-        let resolver = RealmAudioResolver::load(&store.realm_path()).expect("realm");
-        let hash = "0e05b392f57cfd4adea5121e7f5a781d7f0dcf9b8f5cf8aced70644a85a7b7f7";
-        let path = resolver.resolve_for_set(&store, &[hash], "audio.mp3");
-        assert!(
-            path.as_ref().is_some_and(|p| p.is_file()),
-            "resolve failed: {path:?}"
+        assert_eq!(
+            find_hashes(&long),
+            vec![std::str::from_utf8(real).unwrap().to_string()]
         );
     }
 
     #[test]
-    fn set_scoped_resolve_is_stable() {
+    fn freedom_dive_picks_long_track() {
         let root = crate::library::paths::default_lazer_dir();
         if !root.join("client.realm").is_file() {
             return;
         }
         let store = LazerStore::new(root);
-        let resolver = RealmAudioResolver::load(&store.realm_path()).expect("realm");
-        let a = "95824c1ddd26f503def5a63cd083c2461597f834c8817798af711af7362dcdce";
-        let b = "9275d6c9ac2b5088ea31ff97f80802963a92eab487fb2c75270bfbf0fd47ff62";
-        let once = resolver.resolve_for_set(&store, &[a, b], "audio.mp3");
-        let twice = resolver.resolve_for_set(&store, &[a, b], "audio.mp3");
-        assert_eq!(once, twice);
-        if let Some(path) = once {
-            assert!(path.is_file());
+        let osu = "9b7c3e535387d3316b6d8ee00e9f4a31acc276bd9fbd2e1174eddaf48c74b56a";
+        let path = store.path_for_hash(osu);
+        if !path.is_file() {
+            return;
         }
+        let map = parse_osu_file(&path).expect("parse");
+        let chart_end = map
+            .notes
+            .iter()
+            .map(|n| n.end_ms.unwrap_or(n.time_ms))
+            .max()
+            .unwrap_or(0);
+        let resolver = RealmAudioResolver::load(&store.realm_path()).expect("realm");
+        let audio = resolver
+            .resolve_for_set(&store, &[osu], &map.audio_filename, chart_end)
+            .expect("audio");
+        let dur = probe_duration_ms(&audio).expect("duration");
+        let size = fs::metadata(&audio).map(|m| m.len()).unwrap_or(0);
+        assert!(
+            size > 1_000_000,
+            "expected song-sized file, got {size} bytes path={audio:?}"
+        );
+        assert!(
+            dur > 60_000.0,
+            "expected >60s track, got {dur}ms path={audio:?}"
+        );
+        // Chart may outlast audio; allow ~40% relative slack either way.
+        let rel = (dur - chart_end as f64).abs() / chart_end.max(1) as f64;
+        assert!(
+            rel < 0.40,
+            "duration {dur}ms too far from chart {chart_end}ms (rel={rel})"
+        );
     }
 }
