@@ -37,14 +37,22 @@ pub struct ComponentTokens {
     pub column_width: u16,
     pub column_gap: u16,
     pub hud_height: u16,
-    pub column_colors: [Color; 4],
+    sky: Color,
+    white: Color,
+    gold: Color,
 }
 
 impl ComponentTokens {
     pub fn from_semantic(s: &SemanticTokens) -> Self {
         let c = &s.colors;
-        // Keep semantic note/receptor aliases referenced for the token stack.
-        let _ = (c.note, c.ln_body, c.ln_head, c.receptor_idle, c.receptor_active, c.column_divider);
+        let _ = (
+            c.note,
+            c.ln_body,
+            c.ln_head,
+            c.receptor_idle,
+            c.receptor_active,
+            c.column_divider,
+        );
         Self {
             hud: HudStyle {
                 primary: Style::default().fg(c.hud_fg),
@@ -75,12 +83,23 @@ impl ComponentTokens {
             column_width: s.space.column_width,
             column_gap: s.space.column_gap,
             hud_height: s.space.hud_height,
-            column_colors: [c.column_0, c.column_1, c.column_2, c.column_3],
+            sky: c.sky,
+            white: c.white,
+            gold: c.gold,
         }
     }
 
-    pub fn column_color(&self, column: u8) -> Color {
-        self.column_colors[(column as usize) % 4]
+    pub fn lane_color(&self, column: u8, key_count: u8) -> Color {
+        let k = key_count.max(1) as usize;
+        let c = column as usize % k;
+        if k % 2 == 1 && c == k / 2 {
+            return self.gold;
+        }
+        if c % 2 == 0 {
+            self.sky
+        } else {
+            self.white
+        }
     }
 }
 

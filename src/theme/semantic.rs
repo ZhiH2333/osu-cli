@@ -28,46 +28,41 @@ pub struct SemanticColors {
     pub select_normal: Color,
     pub accent: Color,
     pub on_accent: Color,
-    /// Per-column note/receptor colours (4K pattern: R B B R, then cycle).
-    pub column_0: Color,
-    pub column_1: Color,
-    pub column_2: Color,
-    pub column_3: Color,
+    pub sky: Color,
+    pub white: Color,
+    pub gold: Color,
 }
 
 impl SemanticColors {
     pub fn from_primitives(p: &Primitives) -> Self {
         let c = &p.colors;
         Self {
-            playfield_bg: c.slate_950,
-            panel_bg: c.slate_900,
-            playfield_fg: c.slate_100,
-            note: c.white,
-            ln_body: c.slate_400,
+            playfield_bg: c.bg,
+            panel_bg: c.panel,
+            playfield_fg: c.white,
+            note: c.sky,
+            ln_body: c.sky,
             ln_head: c.white,
-            receptor_idle: c.slate_700,
-            receptor_active: c.white,
-            column_divider: c.slate_700,
-            judge_line: c.slate_400,
-            judge_perfect: Color::Rgb(102, 191, 255),
-            judge_great: Color::Rgb(0, 228, 48),
-            judge_good: Color::Rgb(255, 203, 0),
-            judge_bad: Color::Rgb(255, 161, 0),
-            judge_miss: Color::Rgb(230, 41, 55),
+            receptor_idle: c.rule,
+            receptor_active: c.sky,
+            column_divider: c.rule,
+            judge_line: c.white,
+            judge_perfect: c.sky,
+            judge_great: c.green,
+            judge_good: c.gold,
+            judge_bad: c.orange,
+            judge_miss: c.red,
             hud_fg: c.white,
-            hud_muted: c.slate_400,
-            select_selected: c.pink_400,
-            select_normal: c.slate_100,
-            accent: c.cyan_400,
-            on_accent: c.black,
-            // 4K: pink / white / white / pink
-            column_0: c.pink_400,
-            column_1: c.white,
-            column_2: c.white,
-            column_3: c.pink_400,
+            hud_muted: c.gray,
+            select_selected: c.sel_bg,
+            select_normal: c.white,
+            accent: c.gold,
+            on_accent: c.white,
+            sky: c.sky,
+            white: c.white,
+            gold: c.gold,
         }
     }
-
 }
 
 #[derive(Debug, Clone, Copy)]

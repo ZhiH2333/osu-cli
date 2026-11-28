@@ -1,5 +1,4 @@
-//! Falling-note playfield — allocation-light buffer paint.
-//! Clean dark lanes, solid notes, pink/white 4K accents.
+//! Falling-note playfield — sky/white lanes, white judge line.
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -54,11 +53,9 @@ impl Widget for PlayfieldWidget<'_> {
         let height = area.height;
         let receptor_row = height.saturating_sub(1);
         let bg = self.theme.semantic.colors.playfield_bg;
-        let lane_a = Color::Rgb(14, 14, 18);
-        let lane_b = Color::Rgb(18, 18, 24);
-        let divider = self.theme.semantic.colors.column_divider;
+        let lane_dim = Color::Rgb(22, 28, 34);
+        let lane_dim2 = Color::Rgb(26, 32, 38);
 
-        // Side gutters only (lanes painted below).
         fill_rect(buf, area.x, area.y, start_x.saturating_sub(area.x), height, bg);
         let right = start_x + total_w;
         if right < area.x + area.width {
@@ -73,12 +70,13 @@ impl Widget for PlayfieldWidget<'_> {
         }
 
         let notes = self.state.visible_notes(self.time_ms, APPROACH_MS);
+        let key_count = self.state.key_count;
 
         for c in 0..keys {
             let x0 = start_x + c as u16 * (col_w + gap);
-            let col_color = self.theme.component.column_color(c as u8);
+            let col_color = self.theme.component.lane_color(c as u8, key_count);
             let key_down = self.state.keys_down.get(c).copied().unwrap_or(false);
-            let lane_bg = if c % 2 == 0 { lane_a } else { lane_b };
+            let lane_bg = if c % 2 == 0 { lane_dim } else { lane_dim2 };
 
             fill_rect(buf, x0, area.y, col_w, receptor_row, lane_bg);
 
@@ -93,21 +91,17 @@ impl Widget for PlayfieldWidget<'_> {
                     receptor_row,
                     self.time_ms,
                     col_color,
-                    lane_bg,
                 );
             }
 
-            // Hit line just above receptor.
             if receptor_row > 0 {
-                let line_bg = Color::Rgb(50, 50, 58);
-                fill_rect(buf, x0, area.y + receptor_row - 1, col_w, 1, line_bg);
                 paint_row(
                     buf,
                     x0,
                     area.y + receptor_row - 1,
                     col_w,
-                    '─',
-                    self.theme.component.playfield.judge_line.bg(line_bg),
+                    '━',
+                    Style::default().fg(Color::Rgb(235, 235, 235)).bg(lane_bg),
                 );
             }
 
@@ -115,23 +109,17 @@ impl Widget for PlayfieldWidget<'_> {
                 (
                     '▀',
                     Style::default()
-                        .fg(Color::Black)
+                        .fg(Color::Rgb(18, 24, 30))
                         .bg(col_color)
                         .add_modifier(Modifier::BOLD),
                 )
             } else {
                 (
                     '▄',
-                    Style::default()
-                        .fg(col_color)
-                        .bg(Color::Rgb(22, 22, 28)),
+                    Style::default().fg(col_color).bg(Color::Rgb(28, 34, 40)),
                 )
             };
             paint_row(buf, x0, area.y + receptor_row, col_w, glyph, style);
-
-            if gap > 0 && c + 1 < keys {
-                fill_rect(buf, x0 + col_w, area.y, gap, height, divider);
-            }
         }
 
         if let Some(label) = self.countdown {
@@ -163,13 +151,11 @@ fn draw_note(
     receptor_row: u16,
     time_ms: i32,
     col_color: Color,
-    _lane_bg: Color,
 ) {
     let y_head = time_to_row(note.time_ms, time_ms, height);
-    // Solid bg fills — no ▓/░ dither (reads as transparent in most terminals).
     let solid = Style::default().fg(col_color).bg(col_color);
     let head = Style::default()
-        .fg(Color::Black)
+        .fg(Color::Rgb(18, 24, 30))
         .bg(col_color)
         .add_modifier(Modifier::BOLD);
     if let Some(end) = note.end_ms {
