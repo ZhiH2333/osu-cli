@@ -279,6 +279,7 @@ mod tests {
             overall_difficulty: 5.0,
             audio_lead_in: 0,
             preview_time: -1,
+            beatmap_set_id: None,
             notes,
             path: None,
         }

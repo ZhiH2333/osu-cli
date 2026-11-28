@@ -182,7 +182,8 @@ fn play_command(config: &Config, target: Option<&str>) -> anyhow::Result<()> {
         let path = PathBuf::from(t);
         if path.extension().and_then(|e| e.to_str()) == Some("osu") && path.is_file() {
             let map = parse_osu_file(&path)?;
-            let audio = resolve_audio_for_entry_path(config, &path, &map.audio_filename)?;
+            let audio =
+                resolve_audio_for_entry_path(config, &path, &map.audio_filename, map.beatmap_set_id)?;
             return with_terminal(|terminal| {
                 load_and_play(terminal, &path, &audio, &theme, opts)?;
                 Ok(())
@@ -239,12 +240,20 @@ fn resolve_audio_for_entry_path(
     config: &Config,
     osu_path: &Path,
     audio_filename: &str,
+    _beatmap_set_id: Option<i64>,
 ) -> anyhow::Result<PathBuf> {
     if let Some(p) = resolve_sibling_audio(osu_path, audio_filename) {
         return Ok(p);
     }
     if config.lazer_dir.exists() {
         let store = LazerStore::new(config.lazer_dir.clone());
+        // Reuse set-grouped scan paths when this .osu was indexed from lazer.
+        let entries = scan_lazer_mania(&store);
+        if let Some(e) = entries.iter().find(|e| e.osu_path == osu_path) {
+            if e.audio_available() {
+                return Ok(e.audio_path.clone());
+            }
+        }
         if let Some(p) = crate::library::resolve_lazer_audio(&store, osu_path, audio_filename) {
             return Ok(p);
         }

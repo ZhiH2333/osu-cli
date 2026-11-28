@@ -43,6 +43,7 @@ pub fn parse_osu_str(content: &str) -> Result<Beatmap, ParseError> {
     let mut overall_difficulty = 5.0_f32;
     let mut audio_lead_in = 0_i32;
     let mut preview_time = -1_i32;
+    let mut beatmap_set_id: Option<i64> = None;
     let mut section = String::new();
     let mut notes = Vec::new();
 
@@ -77,6 +78,7 @@ pub fn parse_osu_str(content: &str) -> Result<Beatmap, ParseError> {
                         "ArtistUnicode" => artist_unicode = v.to_string(),
                         "Version" => version = v.to_string(),
                         "Creator" => creator = v.to_string(),
+                        "BeatmapSetID" => beatmap_set_id = v.parse().ok(),
                         _ => {}
                     }
                 }
@@ -136,6 +138,7 @@ pub fn parse_osu_str(content: &str) -> Result<Beatmap, ParseError> {
         overall_difficulty,
         audio_lead_in,
         preview_time,
+        beatmap_set_id,
         notes,
         path: None,
     })

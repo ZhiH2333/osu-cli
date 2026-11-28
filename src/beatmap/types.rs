@@ -34,6 +34,8 @@ pub struct Beatmap {
     pub audio_lead_in: i32,
     #[allow(dead_code)]
     pub preview_time: i32,
+    /// Online beatmap set id when present (used for lazer audio grouping).
+    pub beatmap_set_id: Option<i64>,
     pub notes: Vec<Note>,
     /// Path to the `.osu` file when loaded from disk.
     pub path: Option<PathBuf>,
