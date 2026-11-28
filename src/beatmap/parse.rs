@@ -32,7 +32,9 @@ pub fn column_from_x(x: i32, key_count: u8) -> u8 {
 
 pub fn parse_osu_str(content: &str) -> Result<Beatmap, ParseError> {
     let mut title = String::new();
+    let mut title_unicode = String::new();
     let mut artist = String::new();
+    let mut artist_unicode = String::new();
     let mut version = String::new();
     let mut creator = String::new();
     let mut audio_filename = String::new();
@@ -70,7 +72,9 @@ pub fn parse_osu_str(content: &str) -> Result<Beatmap, ParseError> {
                 if let Some((k, v)) = split_kv(line) {
                     match k {
                         "Title" => title = v.to_string(),
+                        "TitleUnicode" => title_unicode = v.to_string(),
                         "Artist" => artist = v.to_string(),
+                        "ArtistUnicode" => artist_unicode = v.to_string(),
                         "Version" => version = v.to_string(),
                         "Creator" => creator = v.to_string(),
                         _ => {}
@@ -111,6 +115,14 @@ pub fn parse_osu_str(content: &str) -> Result<Beatmap, ParseError> {
         return Err(ParseError::MissingField("AudioFilename"));
     }
 
+    let title = coalesce_meta(&title, &title_unicode, "Unknown Title");
+    let artist = coalesce_meta(&artist, &artist_unicode, "Unknown Artist");
+    let version = if version.trim().is_empty() {
+        "Normal".to_string()
+    } else {
+        version
+    };
+
     notes.sort_by_key(|n| (n.time_ms, n.column));
 
     Ok(Beatmap {
@@ -139,6 +151,18 @@ pub fn parse_osu_file(path: &Path) -> Result<Beatmap, ParseError> {
 fn split_kv(line: &str) -> Option<(&str, &str)> {
     let (k, v) = line.split_once(':')?;
     Some((k.trim(), v.trim()))
+}
+
+fn coalesce_meta(primary: &str, fallback: &str, placeholder: &str) -> String {
+    let primary = primary.trim();
+    if !primary.is_empty() {
+        return primary.to_string();
+    }
+    let fallback = fallback.trim();
+    if !fallback.is_empty() {
+        return fallback.to_string();
+    }
+    placeholder.to_string()
 }
 
 fn parse_hit_object(line: &str, key_count: u8) -> Result<Note, ParseError> {
@@ -238,5 +262,25 @@ OverallDifficulty:5
         let bad = SAMPLE.replace("Mode: 3", "Mode: 0");
         let err = parse_osu_str(&bad).unwrap_err();
         assert!(matches!(err, ParseError::NotMania(0)));
+    }
+
+    #[test]
+    fn unicode_and_empty_artist_fallback() {
+        let raw = SAMPLE
+            .replace("Artist:Artist", "Artist:\nArtistUnicode:ユニーク")
+            .replace("Title:Test", "Title:\nTitleUnicode:テスト");
+        let map = parse_osu_str(&raw).expect("parse");
+        assert_eq!(map.artist, "ユニーク");
+        assert_eq!(map.title, "テスト");
+    }
+
+    #[test]
+    fn empty_metadata_uses_placeholder() {
+        let raw = SAMPLE
+            .replace("Artist:Artist", "Artist:")
+            .replace("Title:Test", "Title:");
+        let map = parse_osu_str(&raw).expect("parse");
+        assert_eq!(map.artist, "Unknown Artist");
+        assert_eq!(map.title, "Unknown Title");
     }
 }
