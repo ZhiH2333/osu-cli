@@ -1,21 +1,8 @@
 //! Component design tokens — ratatui styles for concrete UI pieces.
 
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 
 use super::semantic::SemanticTokens;
-
-#[derive(Debug, Clone, Copy)]
-pub struct NoteStyle {
-    pub tap: Style,
-    pub ln_head: Style,
-    pub ln_body: Style,
-}
-
-#[derive(Debug, Clone, Copy)]
-pub struct ReceptorStyle {
-    pub idle: Style,
-    pub active: Style,
-}
 
 #[derive(Debug, Clone, Copy)]
 pub struct HudStyle {
@@ -38,39 +25,26 @@ pub struct SelectListStyle {
 
 #[derive(Debug, Clone, Copy)]
 pub struct PlayfieldStyle {
-    pub background: Style,
-    pub divider: Style,
+    pub judge_line: Style,
 }
 
 #[derive(Debug, Clone, Copy)]
 pub struct ComponentTokens {
-    pub note: NoteStyle,
-    pub receptor: ReceptorStyle,
     pub hud: HudStyle,
     pub select: SelectListStyle,
     pub playfield: PlayfieldStyle,
     pub column_width: u16,
     pub column_gap: u16,
-    pub receptor_row_height: u16,
-    pub note_height: u16,
     pub hud_height: u16,
+    pub column_colors: [Color; 4],
 }
 
 impl ComponentTokens {
     pub fn from_semantic(s: &SemanticTokens) -> Self {
         let c = &s.colors;
+        // Keep semantic note/receptor aliases referenced for the token stack.
+        let _ = (c.note, c.ln_body, c.ln_head, c.receptor_idle, c.receptor_active, c.column_divider);
         Self {
-            note: NoteStyle {
-                tap: Style::default().fg(c.note),
-                ln_head: Style::default().fg(c.ln_head).add_modifier(Modifier::BOLD),
-                ln_body: Style::default().fg(c.ln_body),
-            },
-            receptor: ReceptorStyle {
-                idle: Style::default().fg(c.receptor_idle),
-                active: Style::default()
-                    .fg(c.receptor_active)
-                    .add_modifier(Modifier::BOLD),
-            },
             hud: HudStyle {
                 primary: Style::default().fg(c.hud_fg),
                 muted: Style::default().fg(c.hud_muted),
@@ -94,15 +68,17 @@ impl ComponentTokens {
                 muted: Style::default().fg(c.hud_muted),
             },
             playfield: PlayfieldStyle {
-                background: Style::default().bg(c.playfield_bg).fg(c.playfield_fg),
-                divider: Style::default().fg(c.column_divider),
+                judge_line: Style::default().fg(c.judge_line).add_modifier(Modifier::BOLD),
             },
             column_width: s.space.column_width,
-            column_gap: s.space.column_gap.max(1),
-            receptor_row_height: s.space.receptor_row_height.max(1),
-            note_height: s.space.note_height.max(1),
+            column_gap: s.space.column_gap,
             hud_height: s.space.hud_height,
+            column_colors: [c.column_0, c.column_1, c.column_2, c.column_3],
         }
+    }
+
+    pub fn column_color(&self, column: u8) -> Color {
+        self.column_colors[(column as usize) % 4]
     }
 }
 

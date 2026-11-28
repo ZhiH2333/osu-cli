@@ -8,6 +8,7 @@ use super::primitive::Primitives;
 pub struct SemanticColors {
     pub playfield_bg: Color,
     pub panel_bg: Color,
+    #[allow(dead_code)]
     pub playfield_fg: Color,
     pub note: Color,
     pub ln_body: Color,
@@ -15,6 +16,7 @@ pub struct SemanticColors {
     pub receptor_idle: Color,
     pub receptor_active: Color,
     pub column_divider: Color,
+    pub judge_line: Color,
     pub judge_perfect: Color,
     pub judge_great: Color,
     pub judge_good: Color,
@@ -25,6 +27,11 @@ pub struct SemanticColors {
     pub select_normal: Color,
     pub accent: Color,
     pub on_accent: Color,
+    /// Per-column note/receptor colours (4K pattern: R B B R, then cycle).
+    pub column_0: Color,
+    pub column_1: Color,
+    pub column_2: Color,
+    pub column_3: Color,
 }
 
 impl SemanticColors {
@@ -34,31 +41,39 @@ impl SemanticColors {
             playfield_bg: c.slate_950,
             panel_bg: c.slate_900,
             playfield_fg: c.slate_100,
-            note: c.teal_400,
-            ln_body: c.teal_300,
-            ln_head: c.sky_400,
+            note: c.cyan_400,
+            ln_body: c.cyan_400,
+            ln_head: c.white,
             receptor_idle: c.slate_700,
-            receptor_active: c.amber_400,
-            column_divider: c.slate_700,
-            judge_perfect: c.sky_400,
-            judge_great: c.lime_400,
-            judge_good: c.orange_400,
-            judge_miss: c.rose_400,
-            hud_fg: c.slate_100,
+            receptor_active: c.pink_400,
+            column_divider: c.black,
+            judge_line: c.green_400,
+            judge_perfect: c.cyan_400,
+            judge_great: c.blue_500,
+            judge_good: c.yellow_400,
+            judge_miss: c.red_500,
+            hud_fg: c.white,
             hud_muted: c.slate_400,
-            select_selected: c.teal_400,
+            select_selected: c.pink_400,
             select_normal: c.slate_100,
-            accent: c.amber_400,
+            accent: c.pink_400,
             on_accent: c.white,
+            column_0: c.red_500,
+            column_1: c.blue_500,
+            column_2: c.blue_500,
+            column_3: c.red_500,
         }
     }
+
 }
 
 #[derive(Debug, Clone, Copy)]
 pub struct SemanticSpace {
     pub column_width: u16,
     pub column_gap: u16,
+    #[allow(dead_code)]
     pub receptor_row_height: u16,
+    #[allow(dead_code)]
     pub note_height: u16,
     pub hud_height: u16,
 }

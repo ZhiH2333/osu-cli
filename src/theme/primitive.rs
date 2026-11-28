@@ -1,4 +1,6 @@
 //! Primitive design tokens — raw values with no semantic meaning.
+//!
+//! Palette inspired by `[RECOMMAND] R Skin v2.0` mania colours.
 
 use ratatui::style::Color;
 
@@ -10,32 +12,33 @@ pub struct PrimitiveColors {
     pub slate_700: Color,
     pub slate_400: Color,
     pub slate_100: Color,
-    pub teal_400: Color,
-    pub teal_300: Color,
-    pub amber_400: Color,
-    pub rose_400: Color,
-    pub sky_400: Color,
-    pub lime_400: Color,
-    pub orange_400: Color,
+    /// Skin Combo1 / accent pink.
+    pub pink_400: Color,
+    pub red_500: Color,
+    pub blue_500: Color,
+    pub cyan_400: Color,
+    pub green_400: Color,
+    pub yellow_400: Color,
     pub white: Color,
+    pub black: Color,
 }
 
 impl Default for PrimitiveColors {
     fn default() -> Self {
         Self {
-            slate_950: Color::Rgb(10, 12, 16),
-            slate_900: Color::Rgb(18, 22, 28),
-            slate_700: Color::Rgb(55, 65, 81),
-            slate_400: Color::Rgb(148, 163, 184),
-            slate_100: Color::Rgb(241, 245, 249),
-            teal_400: Color::Rgb(45, 212, 191),
-            teal_300: Color::Rgb(94, 234, 212),
-            amber_400: Color::Rgb(251, 191, 36),
-            rose_400: Color::Rgb(251, 113, 133),
-            sky_400: Color::Rgb(56, 189, 248),
-            lime_400: Color::Rgb(163, 230, 53),
-            orange_400: Color::Rgb(251, 146, 60),
+            slate_950: Color::Rgb(12, 12, 14),
+            slate_900: Color::Rgb(28, 28, 32),
+            slate_700: Color::Rgb(55, 55, 62),
+            slate_400: Color::Rgb(140, 140, 150),
+            slate_100: Color::Rgb(236, 236, 240),
+            pink_400: Color::Rgb(255, 100, 250),
+            red_500: Color::Rgb(255, 40, 40),
+            blue_500: Color::Rgb(40, 90, 255),
+            cyan_400: Color::Rgb(50, 230, 255),
+            green_400: Color::Rgb(80, 220, 120),
+            yellow_400: Color::Rgb(255, 212, 0),
             white: Color::Rgb(255, 255, 255),
+            black: Color::Rgb(0, 0, 0),
         }
     }
 }
@@ -53,11 +56,11 @@ pub struct PrimitiveSpace {
 impl Default for PrimitiveSpace {
     fn default() -> Self {
         Self {
-            column_width: 5,
+            column_width: 7,
             column_gap: 1,
             receptor_row_height: 1,
             note_height: 1,
-            hud_height: 3,
+            hud_height: 4,
         }
     }
 }
