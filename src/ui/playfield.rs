@@ -1,4 +1,4 @@
-//! Falling-note playfield — sky/white lanes, white judge line.
+//! Falling-note playfield — sky/white/gold lane skin, white judge line.
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -11,7 +11,13 @@ use crate::game::GameState;
 use crate::theme::Theme;
 
 /// Time for a note to fall from top to receptor. Lower = faster scroll.
-pub const APPROACH_MS: i32 = 520;
+pub const APPROACH_MS: i32 = 550;
+
+/// Lane width: `(cols - 4) / key_count`, clamped to 2..=max_w.
+fn lane_cells(area_width: u16, key_count: usize, max_w: u16) -> u16 {
+    let k = key_count.max(1) as u16;
+    ((area_width.saturating_sub(4)) / k).clamp(2, max_w.max(2))
+}
 
 pub fn render_playfield(
     frame: &mut Frame,
@@ -46,28 +52,18 @@ impl Widget for PlayfieldWidget<'_> {
         }
 
         let keys = self.state.key_count as usize;
-        let col_w = self.theme.component.column_width.max(5);
+        let col_w = lane_cells(area.width, keys, self.theme.component.column_width);
         let gap = self.theme.component.column_gap;
         let total_w = keys as u16 * col_w + keys.saturating_sub(1) as u16 * gap;
         let start_x = area.x + area.width.saturating_sub(total_w) / 2;
         let height = area.height;
+        // Leave one row under the judge line for receptor / key feedback.
         let receptor_row = height.saturating_sub(1);
+        let judge_row = receptor_row.saturating_sub(1);
         let bg = self.theme.semantic.colors.playfield_bg;
-        let lane_dim = Color::Rgb(22, 28, 34);
-        let lane_dim2 = Color::Rgb(26, 32, 38);
+        let white = Color::Rgb(235, 235, 235);
 
-        fill_rect(buf, area.x, area.y, start_x.saturating_sub(area.x), height, bg);
-        let right = start_x + total_w;
-        if right < area.x + area.width {
-            fill_rect(
-                buf,
-                right,
-                area.y,
-                area.x + area.width - right,
-                height,
-                bg,
-            );
-        }
+        fill_rect(buf, area.x, area.y, area.width, height, bg);
 
         let notes = self.state.visible_notes(self.time_ms, APPROACH_MS);
         let key_count = self.state.key_count;
@@ -75,11 +71,7 @@ impl Widget for PlayfieldWidget<'_> {
         for c in 0..keys {
             let x0 = start_x + c as u16 * (col_w + gap);
             let lane_color = self.theme.component.lane_color(c as u8, key_count);
-            let note_color = Color::White;
             let key_down = self.state.keys_down.get(c).copied().unwrap_or(false);
-            let lane_bg = if c % 2 == 0 { lane_dim } else { lane_dim2 };
-
-            fill_rect(buf, x0, area.y, col_w, receptor_row, lane_bg);
 
             for note in notes.iter().filter(|n| n.column as usize == c) {
                 draw_note(
@@ -89,28 +81,30 @@ impl Widget for PlayfieldWidget<'_> {
                     col_w,
                     area.y,
                     height,
-                    receptor_row,
+                    judge_row,
                     self.time_ms,
-                    note_color,
+                    lane_color,
                 );
             }
 
-            if receptor_row > 0 {
+            // White judge line (full lane width).
+            if judge_row > 0 {
                 paint_row(
                     buf,
                     x0,
-                    area.y + receptor_row - 1,
+                    area.y + judge_row,
                     col_w,
                     '━',
-                    Style::default().fg(Color::Rgb(235, 235, 235)).bg(lane_bg),
+                    Style::default().fg(white).bg(bg),
                 );
             }
 
+            // Receptor: lane-colored bar; pressed fills the cell.
             let (glyph, style) = if key_down {
                 (
                     '▀',
                     Style::default()
-                        .fg(Color::Rgb(18, 24, 30))
+                        .fg(bg)
                         .bg(lane_color)
                         .add_modifier(Modifier::BOLD),
                 )
@@ -127,7 +121,7 @@ impl Widget for PlayfieldWidget<'_> {
             let mid_y = area.y + height / 2;
             let start = area.x + area.width.saturating_sub(label.len() as u16) / 2;
             let style = Style::default()
-                .fg(Color::White)
+                .fg(white)
                 .bg(bg)
                 .add_modifier(Modifier::BOLD);
             for (i, ch) in label.chars().enumerate() {
@@ -149,30 +143,35 @@ fn draw_note(
     col_w: u16,
     area_y: u16,
     height: u16,
-    receptor_row: u16,
+    judge_row: u16,
     time_ms: i32,
     col_color: Color,
 ) {
-    let y_head = time_to_row(note.time_ms, time_ms, height);
+    let y_head = time_to_row(note.time_ms, time_ms, height, judge_row);
+    // Solid lane-colored blocks (bar skin).
     let solid = Style::default().fg(col_color).bg(col_color);
     let head = Style::default()
         .fg(col_color)
         .bg(col_color)
         .add_modifier(Modifier::BOLD);
     if let Some(end) = note.end_ms {
-        let y_tail = time_to_row(end, time_ms, height);
+        let y_tail = time_to_row(end, time_ms, height, judge_row);
         let top = y_head.min(y_tail);
-        let bot = y_head.max(y_tail).min(receptor_row);
+        let bot = y_head.max(y_tail).min(judge_row);
         for y in top..=bot {
-            let head_y = y_head.min(receptor_row);
+            let head_y = y_head.min(judge_row);
             if y == head_y {
                 paint_row(buf, x0, area_y + y, col_w, '█', head);
             } else {
                 paint_row(buf, x0, area_y + y, col_w, '█', solid);
             }
         }
-    } else if y_head < receptor_row {
+    } else if y_head < judge_row {
+        // Default bar thickness ≈ 2 rows (closer to ~10px at 8px/cell).
         paint_row(buf, x0, area_y + y_head, col_w, '█', head);
+        if y_head > 0 {
+            paint_row(buf, x0, area_y + y_head - 1, col_w, '█', solid);
+        }
     }
 }
 
@@ -199,8 +198,8 @@ fn paint_row(buf: &mut Buffer, x: u16, y: u16, width: u16, ch: char, style: Styl
     }
 }
 
-fn time_to_row(note_time: i32, now: i32, height: u16) -> u16 {
-    let receptor = height.saturating_sub(1) as i32;
+fn time_to_row(note_time: i32, now: i32, height: u16, judge_row: u16) -> u16 {
+    let receptor = judge_row.min(height.saturating_sub(1)) as i32;
     let delta = note_time - now;
     if delta >= APPROACH_MS {
         return 0;

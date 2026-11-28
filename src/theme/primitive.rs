@@ -52,10 +52,10 @@ pub struct PrimitiveSpace {
 impl Default for PrimitiveSpace {
     fn default() -> Self {
         Self {
-            column_width: 9,
+            column_width: 12,
             column_gap: 0,
             receptor_row_height: 1,
-            note_height: 1,
+            note_height: 2,
             hud_height: 3,
         }
     }
