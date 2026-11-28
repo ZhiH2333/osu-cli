@@ -46,8 +46,10 @@ Config file: `~/Library/Application Support/mania-cli/config.json` (macOS).
 
 | Keys | Mode |
 |------|------|
-| `d f j k` | 4K |
-| `s d f space j k l` | 7K |
+| `w d k p` | 4K |
+| `w d space k p` | 5K |
+| `s w d k p ;` | 6K |
+| `s w d space k p ;` | 7K |
 | Esc | Quit play / select |
 
 ## How beatmaps are found
