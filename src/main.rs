@@ -1,5 +1,6 @@
 mod audio;
 mod beatmap;
+mod game;
 mod library;
 mod theme;
 
