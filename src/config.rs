@@ -13,6 +13,13 @@ pub struct Config {
     pub songs_dir: Option<PathBuf>,
     pub lazer_dir: PathBuf,
     pub include_lazer: bool,
+    /// 4K column keys left→right. Default w d k p.
+    #[serde(default = "default_keys_4k")]
+    pub keys_4k: [char; 4],
+}
+
+fn default_keys_4k() -> [char; 4] {
+    ['w', 'd', 'k', 'p']
 }
 
 impl Default for Config {
@@ -22,6 +29,7 @@ impl Default for Config {
             songs_dir: None,
             lazer_dir: default_lazer_dir(),
             include_lazer: true,
+            keys_4k: default_keys_4k(),
         }
     }
 }

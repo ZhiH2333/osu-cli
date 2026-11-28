@@ -13,12 +13,23 @@ use crate::beatmap::{parse_osu_file, Beatmap};
 use crate::game::{GameState, ScoreStats};
 use crate::theme::Theme;
 use crate::ui::hud::render_hud;
-use crate::ui::keys::{column_for_key, default_keys_for};
+use crate::config::Config;
+use crate::ui::keys::{column_for_key, default_keys_for_config};
 use crate::ui::playfield::render_playfield;
 use crate::ui::result::run_result;
 
 pub struct PlayOptions {
     pub offset_ms: i32,
+    pub keys_4k: [char; 4],
+}
+
+impl PlayOptions {
+    pub fn from_config(config: &Config) -> Self {
+        Self {
+            offset_ms: config.offset_ms,
+            keys_4k: config.keys_4k,
+        }
+    }
 }
 
 pub fn run_play(
@@ -31,7 +42,11 @@ pub fn run_play(
     let audio = AudioPlayer::open(audio_path)?;
     let mut clock = Clock::new(opts.offset_ms, beatmap.audio_lead_in.max(0));
     let mut state = GameState::new(beatmap);
-    let keys = default_keys_for(beatmap.key_count);
+    let cfg = Config {
+        keys_4k: opts.keys_4k,
+        ..Config::default()
+    };
+    let keys = default_keys_for_config(beatmap.key_count, &cfg);
 
     clock.start();
     let mut audio_started = beatmap.audio_lead_in <= 0;

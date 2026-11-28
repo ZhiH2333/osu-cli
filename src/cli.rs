@@ -173,9 +173,7 @@ fn gather_entries(config: &Config) -> anyhow::Result<Vec<BeatmapEntry>> {
 
 fn play_command(config: &Config, target: Option<&str>) -> anyhow::Result<()> {
     let theme = Theme::default();
-    let opts = PlayOptions {
-        offset_ms: config.offset_ms,
-    };
+    let opts = PlayOptions::from_config(config);
 
     // Direct .osu path
     if let Some(t) = target {

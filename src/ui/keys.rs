@@ -2,46 +2,52 @@
 
 use crossterm::event::KeyCode;
 
+use crate::config::Config;
+
 pub fn default_keys_for(key_count: u8) -> Vec<KeyCode> {
+    default_keys_for_config(key_count, &Config::default())
+}
+
+pub fn default_keys_for_config(key_count: u8, config: &Config) -> Vec<KeyCode> {
+    let k = config.keys_4k;
     match key_count {
-        // User binding: 4K = w d k p
         4 => vec![
-            KeyCode::Char('w'),
-            KeyCode::Char('d'),
-            KeyCode::Char('k'),
-            KeyCode::Char('p'),
+            KeyCode::Char(k[0]),
+            KeyCode::Char(k[1]),
+            KeyCode::Char(k[2]),
+            KeyCode::Char(k[3]),
         ],
         5 => vec![
-            KeyCode::Char('w'),
-            KeyCode::Char('d'),
+            KeyCode::Char(k[0]),
+            KeyCode::Char(k[1]),
             KeyCode::Char(' '),
-            KeyCode::Char('k'),
-            KeyCode::Char('p'),
+            KeyCode::Char(k[2]),
+            KeyCode::Char(k[3]),
         ],
         6 => vec![
             KeyCode::Char('s'),
-            KeyCode::Char('w'),
-            KeyCode::Char('d'),
-            KeyCode::Char('k'),
-            KeyCode::Char('p'),
+            KeyCode::Char(k[0]),
+            KeyCode::Char(k[1]),
+            KeyCode::Char(k[2]),
+            KeyCode::Char(k[3]),
             KeyCode::Char(';'),
         ],
         7 => vec![
             KeyCode::Char('s'),
-            KeyCode::Char('w'),
-            KeyCode::Char('d'),
+            KeyCode::Char(k[0]),
+            KeyCode::Char(k[1]),
             KeyCode::Char(' '),
-            KeyCode::Char('k'),
-            KeyCode::Char('p'),
+            KeyCode::Char(k[2]),
+            KeyCode::Char(k[3]),
             KeyCode::Char(';'),
         ],
         8 => vec![
             KeyCode::Char('a'),
             KeyCode::Char('s'),
-            KeyCode::Char('w'),
-            KeyCode::Char('d'),
-            KeyCode::Char('k'),
-            KeyCode::Char('p'),
+            KeyCode::Char(k[0]),
+            KeyCode::Char(k[1]),
+            KeyCode::Char(k[2]),
+            KeyCode::Char(k[3]),
             KeyCode::Char(';'),
             KeyCode::Char('\''),
         ],
