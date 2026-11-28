@@ -6,7 +6,6 @@ use crate::game::judge::{HitWindows, Judgment};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum NotePhase {
     Pending,
-    /// Hold note head was hit; waiting for release near end.
     Holding,
     Judged,
 }
@@ -23,24 +22,21 @@ pub struct ScoreStats {
     pub perfect: u32,
     pub great: u32,
     pub good: u32,
+    pub bad: u32,
     pub miss: u32,
     pub combo: u32,
     pub max_combo: u32,
     pub score: u64,
+    total_units: u32,
+    points_accum: u64,
 }
 
 impl ScoreStats {
-    pub fn total_judgments(&self) -> u32 {
-        self.perfect + self.great + self.good + self.miss
-    }
-
     pub fn accuracy(&self) -> f32 {
-        let total = self.total_judgments();
-        if total == 0 {
-            return 100.0;
+        if self.total_units == 0 {
+            return 0.0;
         }
-        let weighted = self.perfect * 300 + self.great * 200 + self.good * 100;
-        (weighted as f32) / (total as f32 * 300.0) * 100.0
+        self.points_accum as f32 / (self.total_units as f32 * 300.0) * 100.0
     }
 
     fn apply(&mut self, judgment: Judgment) {
@@ -48,9 +44,12 @@ impl ScoreStats {
             Judgment::Perfect => self.perfect += 1,
             Judgment::Great => self.great += 1,
             Judgment::Good => self.good += 1,
+            Judgment::Bad => self.bad += 1,
             Judgment::Miss => self.miss += 1,
         }
-        self.score += u64::from(judgment.score_value());
+        let pts = u64::from(judgment.score_value());
+        self.score += pts;
+        self.points_accum += pts;
         if judgment.breaks_combo() {
             self.combo = 0;
         } else {
@@ -69,12 +68,13 @@ pub struct JudgmentEvent {
     pub time_ms: i32,
 }
 
-/// Mutable play state driven by chart time and key events.
 pub struct GameState {
     pub key_count: u8,
     pub windows: HitWindows,
     notes: Vec<LiveNote>,
     pub keys_down: Vec<bool>,
+    /// Per-column index of the hold currently held, if any.
+    holding: Vec<Option<usize>>,
     pub stats: ScoreStats,
     pub last_judgment: Option<Judgment>,
     pub finished: bool,
@@ -82,7 +82,7 @@ pub struct GameState {
 
 impl GameState {
     pub fn new(beatmap: &Beatmap) -> Self {
-        let notes = beatmap
+        let notes: Vec<LiveNote> = beatmap
             .notes
             .iter()
             .cloned()
@@ -92,12 +92,20 @@ impl GameState {
                 head_judgment: None,
             })
             .collect();
+        let total_units = notes
+            .iter()
+            .map(|n| if n.note.is_hold() { 2 } else { 1 })
+            .sum();
         Self {
             key_count: beatmap.key_count,
             windows: HitWindows::from_od(beatmap.overall_difficulty),
             notes,
             keys_down: vec![false; beatmap.key_count as usize],
-            stats: ScoreStats::default(),
+            holding: vec![None; beatmap.key_count as usize],
+            stats: ScoreStats {
+                total_units,
+                ..ScoreStats::default()
+            },
             last_judgment: None,
             finished: false,
         }
@@ -110,7 +118,6 @@ impl GameState {
             .count()
     }
 
-    /// Visible upcoming notes for rendering.
     pub fn visible_notes(&self, time_ms: i32, approach_ms: i32) -> Vec<&Note> {
         self.notes
             .iter()
@@ -146,33 +153,25 @@ impl GameState {
             }
         }
 
-        let Some((idx, _)) = best else {
+        let Some((idx, abs)) = best else {
             return None;
         };
 
-        let delta = (time_ms - self.notes[idx].note.time_ms) as f32;
-        let judgment = self.windows.judge_delta(delta);
-        if self.notes[idx].note.is_hold() && !judgment.breaks_combo() {
+        let judgment = self.windows.judge_delta(abs);
+        if self.notes[idx].note.is_hold() {
             self.notes[idx].phase = NotePhase::Holding;
             self.notes[idx].head_judgment = Some(judgment);
-            self.last_judgment = Some(judgment);
-            // Head scores immediately; tail judged on release/miss.
-            self.stats.apply(judgment);
-            Some(JudgmentEvent {
-                judgment,
-                column,
-                time_ms,
-            })
+            self.holding[col] = Some(idx);
         } else {
             self.notes[idx].phase = NotePhase::Judged;
-            self.stats.apply(judgment);
-            self.last_judgment = Some(judgment);
-            Some(JudgmentEvent {
-                judgment,
-                column,
-                time_ms,
-            })
         }
+        self.stats.apply(judgment);
+        self.last_judgment = Some(judgment);
+        Some(JudgmentEvent {
+            judgment,
+            column,
+            time_ms,
+        })
     }
 
     pub fn key_up(&mut self, column: u8, time_ms: i32) -> Option<JudgmentEvent> {
@@ -182,26 +181,19 @@ impl GameState {
         }
         self.keys_down[col] = false;
 
-        let mut target: Option<usize> = None;
-        for (i, live) in self.notes.iter().enumerate() {
-            if live.phase == NotePhase::Holding && live.note.column == column {
-                target = Some(i);
-                break;
-            }
-        }
-        let Some(idx) = target else {
+        let Some(idx) = self.holding[col].take() else {
             return None;
         };
+        if self.notes[idx].phase != NotePhase::Holding {
+            return None;
+        }
 
         let end = self.notes[idx].note.end_ms.unwrap_or(self.notes[idx].note.time_ms);
-        let delta = (time_ms - end) as f32;
-        let judgment = if self.windows.in_hit_range(delta) {
-            self.windows.judge_delta(delta)
-        } else if time_ms < end {
-            // Early release
+        let judgment = if (time_ms as f32) < end as f32 - self.windows.bad {
             Judgment::Miss
         } else {
-            Judgment::Miss
+            let delta = (time_ms - end) as f32;
+            self.windows.judge_delta(delta)
         };
 
         self.notes[idx].phase = NotePhase::Judged;
@@ -214,34 +206,43 @@ impl GameState {
         })
     }
 
-    /// Auto-miss notes that passed the miss window; auto-complete late holds.
     pub fn update(&mut self, time_ms: i32) -> Vec<JudgmentEvent> {
         let mut events = Vec::new();
-        let miss_window = self.windows.miss;
+        let hit_window = self.windows.bad;
 
-        for live in &mut self.notes {
-            match live.phase {
+        for i in 0..self.notes.len() {
+            match self.notes[i].phase {
                 NotePhase::Pending => {
-                    let delta = (time_ms - live.note.time_ms) as f32;
-                    if delta > miss_window {
-                        live.phase = NotePhase::Judged;
-                        let judgment = Judgment::Miss;
-                        // For holds, missing the head misses the note entirely.
+                    let delta = (time_ms - self.notes[i].note.time_ms) as f32;
+                    if delta > hit_window {
+                        self.notes[i].phase = NotePhase::Judged;
+                        let column = self.notes[i].note.column;
                         events.push(JudgmentEvent {
-                            judgment,
-                            column: live.note.column,
+                            judgment: Judgment::Miss,
+                            column,
                             time_ms,
                         });
+                        if self.notes[i].note.is_hold() {
+                            events.push(JudgmentEvent {
+                                judgment: Judgment::Miss,
+                                column,
+                                time_ms,
+                            });
+                        }
                     }
                 }
                 NotePhase::Holding => {
-                    let end = live.note.end_ms.unwrap_or(live.note.time_ms);
-                    let delta = (time_ms - end) as f32;
-                    if delta > miss_window {
-                        live.phase = NotePhase::Judged;
+                    let end = self.notes[i].note.end_ms.unwrap_or(self.notes[i].note.time_ms);
+                    if time_ms >= end {
+                        let column = self.notes[i].note.column;
+                        let col = column as usize;
+                        self.notes[i].phase = NotePhase::Judged;
+                        if col < self.holding.len() {
+                            self.holding[col] = None;
+                        }
                         events.push(JudgmentEvent {
-                            judgment: Judgment::Miss,
-                            column: live.note.column,
+                            judgment: Judgment::Perfect,
+                            column,
                             time_ms,
                         });
                     }
@@ -301,6 +302,17 @@ mod tests {
     }
 
     #[test]
+    fn tap_great_at_60ms() {
+        let map = map_with(vec![Note {
+            column: 0,
+            time_ms: 1000,
+            end_ms: None,
+        }]);
+        let mut state = GameState::new(&map);
+        assert_eq!(state.key_down(0, 1060).unwrap().judgment, Judgment::Great);
+    }
+
+    #[test]
     fn late_miss() {
         let map = map_with(vec![Note {
             column: 1,
@@ -316,7 +328,7 @@ mod tests {
     }
 
     #[test]
-    fn hold_head_and_tail() {
+    fn hold_head_and_auto_tail() {
         let map = map_with(vec![Note {
             column: 2,
             time_ms: 1000,
@@ -325,9 +337,36 @@ mod tests {
         let mut state = GameState::new(&map);
         let head = state.key_down(2, 1000).unwrap();
         assert_eq!(head.judgment, Judgment::Perfect);
-        let tail = state.key_up(2, 1500).unwrap();
-        assert_eq!(tail.judgment, Judgment::Perfect);
+        let events = state.update(1500);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].judgment, Judgment::Perfect);
         assert_eq!(state.stats.perfect, 2);
         assert_eq!(state.stats.combo, 2);
+    }
+
+    #[test]
+    fn hold_early_release_miss() {
+        let map = map_with(vec![Note {
+            column: 2,
+            time_ms: 1000,
+            end_ms: Some(1500),
+        }]);
+        let mut state = GameState::new(&map);
+        state.key_down(2, 1000).unwrap();
+        let tail = state.key_up(2, 1200).unwrap();
+        assert_eq!(tail.judgment, Judgment::Miss);
+    }
+
+    #[test]
+    fn hold_head_miss_counts_two() {
+        let map = map_with(vec![Note {
+            column: 0,
+            time_ms: 1000,
+            end_ms: Some(1500),
+        }]);
+        let mut state = GameState::new(&map);
+        let events = state.update(1200);
+        assert_eq!(events.len(), 2);
+        assert_eq!(state.stats.miss, 2);
     }
 }

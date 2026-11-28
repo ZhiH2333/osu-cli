@@ -14,6 +14,7 @@ pub fn render_hud(frame: &mut Frame, area: Rect, state: &GameState, theme: &Them
         Some(Judgment::Perfect) => c.judge_perfect,
         Some(Judgment::Great) => c.judge_great,
         Some(Judgment::Good) => c.judge_good,
+        Some(Judgment::Bad) => c.judge_bad,
         Some(Judgment::Miss) => c.judge_miss,
         None => c.muted,
     };
@@ -32,6 +33,7 @@ pub fn render_hud(frame: &mut Frame, area: Rect, state: &GameState, theme: &Them
         Span::styled(format!("{} ", state.stats.perfect), c.judge_perfect),
         Span::styled(format!("{} ", state.stats.great), c.judge_great),
         Span::styled(format!("{} ", state.stats.good), c.judge_good),
+        Span::styled(format!("{} ", state.stats.bad), c.judge_bad),
         Span::styled(format!("{}", state.stats.miss), c.judge_miss),
     ]);
 

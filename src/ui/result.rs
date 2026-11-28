@@ -45,8 +45,8 @@ pub fn run_result(
                 Line::from(""),
                 Line::from(Span::styled(
                     format!(
-                        "PERFECT {}   GREAT {}   GOOD {}   MISS {}",
-                        stats.perfect, stats.great, stats.good, stats.miss
+                        "PERFECT {}   GREAT {}   GOOD {}   BAD {}   MISS {}",
+                        stats.perfect, stats.great, stats.good, stats.bad, stats.miss
                     ),
                     theme.component.hud.muted,
                 )),

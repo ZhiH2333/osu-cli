@@ -12,6 +12,7 @@ pub struct HudStyle {
     pub judge_perfect: Style,
     pub judge_great: Style,
     pub judge_good: Style,
+    pub judge_bad: Style,
     pub judge_miss: Style,
 }
 
@@ -54,6 +55,7 @@ impl ComponentTokens {
                     .add_modifier(Modifier::BOLD),
                 judge_great: Style::default().fg(c.judge_great),
                 judge_good: Style::default().fg(c.judge_good),
+                judge_bad: Style::default().fg(c.judge_bad),
                 judge_miss: Style::default().fg(c.judge_miss),
             },
             select: SelectListStyle {
