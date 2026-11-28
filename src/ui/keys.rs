@@ -4,40 +4,46 @@ use crossterm::event::KeyCode;
 
 pub fn default_keys_for(key_count: u8) -> Vec<KeyCode> {
     match key_count {
-        4 => vec![KeyCode::Char('d'), KeyCode::Char('f'), KeyCode::Char('j'), KeyCode::Char('k')],
-        5 => vec![
+        // User binding: 4K = w d k p
+        4 => vec![
+            KeyCode::Char('w'),
             KeyCode::Char('d'),
-            KeyCode::Char('f'),
-            KeyCode::Char(' '),
-            KeyCode::Char('j'),
             KeyCode::Char('k'),
+            KeyCode::Char('p'),
+        ],
+        5 => vec![
+            KeyCode::Char('w'),
+            KeyCode::Char('d'),
+            KeyCode::Char(' '),
+            KeyCode::Char('k'),
+            KeyCode::Char('p'),
         ],
         6 => vec![
             KeyCode::Char('s'),
+            KeyCode::Char('w'),
             KeyCode::Char('d'),
-            KeyCode::Char('f'),
-            KeyCode::Char('j'),
             KeyCode::Char('k'),
-            KeyCode::Char('l'),
+            KeyCode::Char('p'),
+            KeyCode::Char(';'),
         ],
         7 => vec![
             KeyCode::Char('s'),
+            KeyCode::Char('w'),
             KeyCode::Char('d'),
-            KeyCode::Char('f'),
             KeyCode::Char(' '),
-            KeyCode::Char('j'),
             KeyCode::Char('k'),
-            KeyCode::Char('l'),
+            KeyCode::Char('p'),
+            KeyCode::Char(';'),
         ],
         8 => vec![
             KeyCode::Char('a'),
             KeyCode::Char('s'),
+            KeyCode::Char('w'),
             KeyCode::Char('d'),
-            KeyCode::Char('f'),
-            KeyCode::Char('j'),
             KeyCode::Char('k'),
-            KeyCode::Char('l'),
+            KeyCode::Char('p'),
             KeyCode::Char(';'),
+            KeyCode::Char('\''),
         ],
         n => (0..n)
             .map(|i| KeyCode::Char(char::from(b'1' + i.min(8))))
