@@ -105,18 +105,19 @@ impl Widget for PlayfieldWidget<'_> {
                 );
             }
 
+            let key_color = Color::Rgb(235, 235, 235);
             let (glyph, style) = if key_down {
                 (
                     '▀',
                     Style::default()
                         .fg(Color::Rgb(18, 24, 30))
-                        .bg(col_color)
+                        .bg(key_color)
                         .add_modifier(Modifier::BOLD),
                 )
             } else {
                 (
                     '▄',
-                    Style::default().fg(col_color).bg(Color::Rgb(28, 34, 40)),
+                    Style::default().fg(key_color).bg(Color::Rgb(28, 34, 40)),
                 )
             };
             paint_row(buf, x0, area.y + receptor_row, col_w, glyph, style);
