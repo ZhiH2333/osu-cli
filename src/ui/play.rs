@@ -1,7 +1,7 @@
-//! Interactive play session loop.
+//! Interactive play session loop — targets ~120Hz input, ~60Hz draw.
 
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crossterm::event::{self, Event, KeyCode, KeyEventKind};
 use ratatui::layout::{Constraint, Direction, Layout};
@@ -41,6 +41,8 @@ pub fn run_play(
 
     let title = beatmap.display_name();
     let mut quit = false;
+    let mut last_draw = Instant::now() - Duration::from_millis(50);
+    const DRAW_INTERVAL: Duration = Duration::from_millis(16); // ~60fps
 
     loop {
         let time_ms = clock.time_ms();
@@ -51,24 +53,7 @@ pub fn run_play(
 
         let _ = state.update(time_ms);
 
-        terminal.draw(|frame| {
-            let chunks = Layout::default()
-                .direction(Direction::Vertical)
-                .constraints([
-                    Constraint::Length(3),
-                    Constraint::Min(8),
-                    Constraint::Length(theme.component.hud_height),
-                ])
-                .split(frame.area());
-
-            let header = Paragraph::new(title.as_str())
-                .style(theme.component.select.title)
-                .block(Block::default().borders(Borders::ALL).title("playing"));
-            frame.render_widget(header, chunks[0]);
-            render_playfield(frame, chunks[1], &state, theme, time_ms);
-            render_hud(frame, chunks[2], &state, theme, time_ms);
-        })?;
-
+        // Drain input every loop for low latency.
         while event::poll(Duration::from_millis(0))? {
             let Event::Key(key) = event::read()? else {
                 continue;
@@ -101,7 +86,34 @@ pub fn run_play(
             break;
         }
 
-        std::thread::sleep(Duration::from_millis(8));
+        // Cap draw rate; keep input loop hot.
+        if last_draw.elapsed() >= DRAW_INTERVAL {
+            let time_ms = clock.time_ms();
+            terminal.draw(|frame| {
+                let chunks = Layout::default()
+                    .direction(Direction::Vertical)
+                    .constraints([
+                        Constraint::Length(2),
+                        Constraint::Min(10),
+                        Constraint::Length(theme.component.hud_height),
+                    ])
+                    .split(frame.area());
+
+                let header = Paragraph::new(title.as_str())
+                    .style(theme.component.select.title)
+                    .block(
+                        Block::default()
+                            .borders(Borders::BOTTOM)
+                            .border_style(theme.component.hud.muted),
+                    );
+                frame.render_widget(header, chunks[0]);
+                render_playfield(frame, chunks[1], &state, theme, time_ms);
+                render_hud(frame, chunks[2], &state, theme, time_ms);
+            })?;
+            last_draw = Instant::now();
+        } else {
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
 
     audio.stop();
