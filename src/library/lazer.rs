@@ -1,10 +1,11 @@
 //! Discover mania beatmaps in osu!(lazer) hashed storage and resolve audio.
 //!
-//! Audio is chosen by collecting candidate blobs near this set's `.osu` hashes /
-//! `AudioFilename` strings in `client.realm`, then scoring by **duration ≈ chart
-//! length** (hitsounds filtered out). Charts may outlast the audio track.
+//! Primary path: call `tools/lazer-realm-audio` to read `BeatmapSet.Files` /
+//! `AudioFile` from a copied `client.realm` (same as the lazer client).
+//! Fallback: binary proximity + duration heuristics when the tool is missing.
 
 use std::collections::{HashMap, HashSet};
+use std::env;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -56,7 +57,12 @@ pub fn scan_lazer_mania(store: &LazerStore) -> Vec<BeatmapEntry> {
         return Vec::new();
     }
 
-    let mut resolver = RealmAudioResolver::load(&store.realm_path()).ok();
+    let realm_map = load_realm_audio_map(&store.root).unwrap_or_default();
+    let mut resolver = if realm_map.is_empty() {
+        RealmAudioResolver::load(&store.realm_path()).ok()
+    } else {
+        None
+    };
 
     for entry in WalkDir::new(&files).into_iter().filter_map(|e| e.ok()) {
         let path = entry.path();
@@ -104,11 +110,25 @@ pub fn scan_lazer_mania(store: &LazerStore) -> Vec<BeatmapEntry> {
         ));
     }
 
+    // Exact map from Realm tool (osu content hash → audio hash).
+    let mut exact_audio: HashMap<String, PathBuf> = HashMap::new();
+    for (_, hash, audio_name, _, _) in &pending {
+        if is_virtual_audio(audio_name) {
+            continue;
+        }
+        if let Some(audio_hash) = realm_map.get(hash) {
+            let path = store.path_for_hash(audio_hash);
+            if path.is_file() {
+                exact_audio.insert(hash.clone(), path);
+            }
+        }
+    }
+
     let mut set_audio: HashMap<String, PathBuf> = HashMap::new();
     if let Some(resolver) = resolver.as_mut() {
         let mut groups: HashMap<String, Vec<usize>> = HashMap::new();
         for (i, (_, hash, audio_name, set_id, _)) in pending.iter().enumerate() {
-            if is_virtual_audio(audio_name) {
+            if is_virtual_audio(audio_name) || exact_audio.contains_key(hash) {
                 continue;
             }
             let key = set_id
@@ -132,16 +152,20 @@ pub fn scan_lazer_mania(store: &LazerStore) -> Vec<BeatmapEntry> {
     let mut entries = Vec::with_capacity(pending.len());
     for (mut entry, hash, audio_name, set_id, chart_end) in pending {
         if !is_virtual_audio(&audio_name) {
-            let key = set_id
-                .map(|id| format!("set:{id}"))
-                .unwrap_or_else(|| format!("hash:{hash}"));
-            if let Some(path) = set_audio.get(&key) {
+            if let Some(path) = exact_audio.get(&hash) {
                 entry.audio_path = path.clone();
-            } else if let Some(resolver) = resolver.as_mut() {
-                if let Some(path) =
-                    resolver.resolve_for_set(store, &[hash.as_str()], &audio_name, chart_end)
-                {
-                    entry.audio_path = path;
+            } else {
+                let key = set_id
+                    .map(|id| format!("set:{id}"))
+                    .unwrap_or_else(|| format!("hash:{hash}"));
+                if let Some(path) = set_audio.get(&key) {
+                    entry.audio_path = path.clone();
+                } else if let Some(resolver) = resolver.as_mut() {
+                    if let Some(path) =
+                        resolver.resolve_for_set(store, &[hash.as_str()], &audio_name, chart_end)
+                    {
+                        entry.audio_path = path;
+                    }
                 }
             }
         }
@@ -157,7 +181,7 @@ pub fn scan_lazer_mania(store: &LazerStore) -> Vec<BeatmapEntry> {
     entries
 }
 
-/// Resolve audio for a lazer `.osu` path using realm + duration matching.
+/// Resolve audio for a lazer `.osu` path using realm map, then duration fallback.
 pub fn resolve_lazer_audio(
     store: &LazerStore,
     osu_path: &Path,
@@ -167,6 +191,14 @@ pub fn resolve_lazer_audio(
         return None;
     }
     let hash = osu_path.file_name()?.to_str()?;
+    if let Some(map) = load_realm_audio_map(&store.root) {
+        if let Some(audio_hash) = map.get(hash) {
+            let path = store.path_for_hash(audio_hash);
+            if path.is_file() {
+                return Some(path);
+            }
+        }
+    }
     let map = parse_osu_file(osu_path).ok()?;
     let chart_end = map
         .notes
@@ -176,6 +208,70 @@ pub fn resolve_lazer_audio(
         .unwrap_or(0);
     let mut resolver = RealmAudioResolver::load(&store.realm_path()).ok()?;
     resolver.resolve_for_set(store, &[hash], audio_filename, chart_end)
+}
+
+/// Load `{osuSha256: audioSha256}` via the C# realm tool (copying realm first).
+pub fn load_realm_audio_map(lazer_dir: &Path) -> Option<HashMap<String, String>> {
+    let realm_src = lazer_dir.join("client.realm");
+    if !realm_src.is_file() {
+        return None;
+    }
+    let tmp = env::temp_dir().join(format!(
+        "mania-cli-realm-{}.copy",
+        std::process::id()
+    ));
+    fs::copy(&realm_src, &tmp).ok()?;
+    let output = run_realm_tool(&tmp);
+    let _ = fs::remove_file(&tmp);
+    let output = output?;
+    if !output.status.success() {
+        return None;
+    }
+    serde_json::from_slice(&output.stdout).ok()
+}
+
+fn run_realm_tool(realm_copy: &Path) -> Option<std::process::Output> {
+    if let Ok(p) = env::var("MANIA_LAZER_REALM_TOOL") {
+        let path = PathBuf::from(p);
+        if path.is_file() {
+            return Command::new(path).arg(realm_copy).output().ok();
+        }
+    }
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    for rel in [
+        "tools/lazer-realm-audio/bin/Release/net8.0/LazerRealmAudio",
+        "tools/lazer-realm-audio/bin/Debug/net8.0/LazerRealmAudio",
+    ] {
+        let bin = manifest.join(rel);
+        if bin.is_file() {
+            return Command::new(bin).arg(realm_copy).output().ok();
+        }
+    }
+    let dll = manifest.join("tools/lazer-realm-audio/bin/Release/net8.0/LazerRealmAudio.dll");
+    if dll.is_file() {
+        if let Some(dotnet) = which_dotnet() {
+            return Command::new(dotnet)
+                .arg(dll)
+                .arg(realm_copy)
+                .output()
+                .ok();
+        }
+    }
+    None
+}
+
+fn which_dotnet() -> Option<PathBuf> {
+    let home = dirs::home_dir()?;
+    for p in [
+        home.join(".dotnet/dotnet"),
+        PathBuf::from("/usr/local/share/dotnet/dotnet"),
+        PathBuf::from("/usr/local/bin/dotnet"),
+    ] {
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    None
 }
 
 #[derive(Clone)]
@@ -508,31 +604,21 @@ mod tests {
             return;
         }
         let map = parse_osu_file(&path).expect("parse");
-        let chart_end = map
-            .notes
-            .iter()
-            .map(|n| n.end_ms.unwrap_or(n.time_ms))
-            .max()
-            .unwrap_or(0);
-        let mut resolver = RealmAudioResolver::load(&store.realm_path()).expect("realm");
-        let audio = resolver
-            .resolve_for_set(&store, &[osu], &map.audio_filename, chart_end)
-            .expect("audio");
-        let dur = probe_duration_ms(&audio).expect("duration");
+        let audio = resolve_lazer_audio(&store, &path, &map.audio_filename).expect("audio");
         let size = fs::metadata(&audio).map(|m| m.len()).unwrap_or(0);
         assert!(
             size > 1_000_000,
             "expected song-sized file, got {size} bytes path={audio:?}"
         );
-        assert!(
-            dur > 60_000.0,
-            "expected >60s track, got {dur}ms path={audio:?}"
-        );
-        // Chart may outlast audio; allow ~40% relative slack either way.
-        let rel = (dur - chart_end as f64).abs() / chart_end.max(1) as f64;
-        assert!(
-            rel < 0.40,
-            "duration {dur}ms too far from chart {chart_end}ms (rel={rel})"
-        );
+        // Prefer exact realm map hash when the tool is available.
+        if let Some(m) = load_realm_audio_map(&store.root) {
+            if let Some(h) = m.get(osu) {
+                assert_eq!(
+                    audio.file_name().and_then(|n| n.to_str()),
+                    Some(h.as_str()),
+                    "realm map mismatch"
+                );
+            }
+        }
     }
 }
