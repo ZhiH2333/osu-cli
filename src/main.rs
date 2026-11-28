@@ -1,3 +1,4 @@
+mod beatmap;
 mod theme;
 
 use theme::Theme;

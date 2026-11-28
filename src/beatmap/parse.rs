@@ -1,0 +1,242 @@
+//! Parse osu!mania `.osu` files.
+
+use std::fs;
+use std::path::Path;
+
+use thiserror::Error;
+
+use super::types::{Beatmap, Note};
+
+#[derive(Debug, Error)]
+pub enum ParseError {
+    #[error("io error: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("not a mania beatmap (mode={0})")]
+    NotMania(u8),
+    #[error("missing required field: {0}")]
+    MissingField(&'static str),
+    #[error("invalid hit object: {0}")]
+    InvalidHitObject(String),
+    #[error("invalid key count: {0}")]
+    InvalidKeyCount(u8),
+}
+
+/// Column from osu!mania x position.
+pub fn column_from_x(x: i32, key_count: u8) -> u8 {
+    if key_count == 0 {
+        return 0;
+    }
+    let col = (x as i64 * key_count as i64).div_euclid(512) as i32;
+    col.clamp(0, key_count as i32 - 1) as u8
+}
+
+pub fn parse_osu_str(content: &str) -> Result<Beatmap, ParseError> {
+    let mut title = String::new();
+    let mut artist = String::new();
+    let mut version = String::new();
+    let mut creator = String::new();
+    let mut audio_filename = String::new();
+    let mut mode: Option<u8> = None;
+    let mut key_count: Option<u8> = None;
+    let mut overall_difficulty = 5.0_f32;
+    let mut audio_lead_in = 0_i32;
+    let mut preview_time = -1_i32;
+    let mut section = String::new();
+    let mut notes = Vec::new();
+
+    for raw in content.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with("//") {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            section = line.to_string();
+            continue;
+        }
+
+        match section.as_str() {
+            "[General]" => {
+                if let Some((k, v)) = split_kv(line) {
+                    match k {
+                        "AudioFilename" => audio_filename = v.to_string(),
+                        "Mode" => mode = v.parse().ok(),
+                        "AudioLeadIn" => audio_lead_in = v.parse().unwrap_or(0),
+                        "PreviewTime" => preview_time = v.parse().unwrap_or(-1),
+                        _ => {}
+                    }
+                }
+            }
+            "[Metadata]" => {
+                if let Some((k, v)) = split_kv(line) {
+                    match k {
+                        "Title" => title = v.to_string(),
+                        "Artist" => artist = v.to_string(),
+                        "Version" => version = v.to_string(),
+                        "Creator" => creator = v.to_string(),
+                        _ => {}
+                    }
+                }
+            }
+            "[Difficulty]" => {
+                if let Some((k, v)) = split_kv(line) {
+                    match k {
+                        "CircleSize" => {
+                            let cs: f32 = v.parse().unwrap_or(4.0);
+                            key_count = Some(cs.round().clamp(1.0, 18.0) as u8);
+                        }
+                        "OverallDifficulty" => {
+                            overall_difficulty = v.parse().unwrap_or(5.0);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            "[HitObjects]" => {
+                let keys = key_count.unwrap_or(4);
+                notes.push(parse_hit_object(line, keys)?);
+            }
+            _ => {}
+        }
+    }
+
+    let mode = mode.ok_or(ParseError::MissingField("Mode"))?;
+    if mode != 3 {
+        return Err(ParseError::NotMania(mode));
+    }
+    let key_count = key_count.ok_or(ParseError::MissingField("CircleSize"))?;
+    if key_count == 0 {
+        return Err(ParseError::InvalidKeyCount(key_count));
+    }
+    if audio_filename.is_empty() {
+        return Err(ParseError::MissingField("AudioFilename"));
+    }
+
+    notes.sort_by_key(|n| (n.time_ms, n.column));
+
+    Ok(Beatmap {
+        title,
+        artist,
+        version,
+        creator,
+        audio_filename,
+        mode,
+        key_count,
+        overall_difficulty,
+        audio_lead_in,
+        preview_time,
+        notes,
+        path: None,
+    })
+}
+
+pub fn parse_osu_file(path: &Path) -> Result<Beatmap, ParseError> {
+    let content = fs::read_to_string(path)?;
+    let mut map = parse_osu_str(&content)?;
+    map.path = Some(path.to_path_buf());
+    Ok(map)
+}
+
+fn split_kv(line: &str) -> Option<(&str, &str)> {
+    let (k, v) = line.split_once(':')?;
+    Some((k.trim(), v.trim()))
+}
+
+fn parse_hit_object(line: &str, key_count: u8) -> Result<Note, ParseError> {
+    let parts: Vec<&str> = line.split(',').collect();
+    if parts.len() < 5 {
+        return Err(ParseError::InvalidHitObject(line.to_string()));
+    }
+    let x: i32 = parts[0]
+        .parse()
+        .map_err(|_| ParseError::InvalidHitObject(line.to_string()))?;
+    let time_ms: i32 = parts[2]
+        .parse()
+        .map_err(|_| ParseError::InvalidHitObject(line.to_string()))?;
+    let obj_type: u8 = parts[3]
+        .parse()
+        .map_err(|_| ParseError::InvalidHitObject(line.to_string()))?;
+
+    let column = column_from_x(x, key_count);
+    let is_hold = obj_type & 128 != 0;
+
+    let end_ms = if is_hold {
+        let extra = parts
+            .get(5)
+            .ok_or_else(|| ParseError::InvalidHitObject(line.to_string()))?;
+        let end_raw = extra.split(':').next().unwrap_or("");
+        let end: i32 = end_raw
+            .parse()
+            .map_err(|_| ParseError::InvalidHitObject(line.to_string()))?;
+        Some(end)
+    } else {
+        None
+    };
+
+    Ok(Note {
+        column,
+        time_ms,
+        end_ms,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SAMPLE: &str = r#"osu file format v14
+
+[General]
+AudioFilename: audio.mp3
+AudioLeadIn: 0
+PreviewTime: 1000
+Mode: 3
+
+[Metadata]
+Title:Test
+Artist:Artist
+Creator:Mapper
+Version:4K Easy
+
+[Difficulty]
+CircleSize:4
+OverallDifficulty:5
+
+[TimingPoints]
+0,500,4,1,0,100,1,0
+
+[HitObjects]
+64,192,1000,1,0,0:0:0:0:
+192,192,1200,1,0,0:0:0:0:
+320,192,1400,128,0,1800:0:0:0:0:
+448,192,1600,1,0,0:0:0:0:
+"#;
+
+    #[test]
+    fn column_mapping_4k() {
+        assert_eq!(column_from_x(64, 4), 0);
+        assert_eq!(column_from_x(192, 4), 1);
+        assert_eq!(column_from_x(320, 4), 2);
+        assert_eq!(column_from_x(448, 4), 3);
+    }
+
+    #[test]
+    fn parse_sample_mania() {
+        let map = parse_osu_str(SAMPLE).expect("parse");
+        assert_eq!(map.mode, 3);
+        assert_eq!(map.key_count, 4);
+        assert_eq!(map.title, "Test");
+        assert_eq!(map.audio_filename, "audio.mp3");
+        assert_eq!(map.notes.len(), 4);
+        assert!(!map.notes[0].is_hold());
+        assert!(map.notes[2].is_hold());
+        assert_eq!(map.notes[2].end_ms, Some(1800));
+        assert_eq!(map.notes[2].column, 2);
+    }
+
+    #[test]
+    fn reject_standard_mode() {
+        let bad = SAMPLE.replace("Mode: 3", "Mode: 0");
+        let err = parse_osu_str(&bad).unwrap_err();
+        assert!(matches!(err, ParseError::NotMania(0)));
+    }
+}
