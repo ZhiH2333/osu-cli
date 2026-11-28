@@ -74,7 +74,8 @@ impl Widget for PlayfieldWidget<'_> {
 
         for c in 0..keys {
             let x0 = start_x + c as u16 * (col_w + gap);
-            let col_color = self.theme.component.lane_color(c as u8, key_count);
+            let lane_color = self.theme.component.lane_color(c as u8, key_count);
+            let note_color = Color::Rgb(235, 235, 235);
             let key_down = self.state.keys_down.get(c).copied().unwrap_or(false);
             let lane_bg = if c % 2 == 0 { lane_dim } else { lane_dim2 };
 
@@ -90,7 +91,7 @@ impl Widget for PlayfieldWidget<'_> {
                     height,
                     receptor_row,
                     self.time_ms,
-                    col_color,
+                    note_color,
                 );
             }
 
@@ -105,19 +106,18 @@ impl Widget for PlayfieldWidget<'_> {
                 );
             }
 
-            let key_color = Color::Rgb(235, 235, 235);
             let (glyph, style) = if key_down {
                 (
                     '▀',
                     Style::default()
                         .fg(Color::Rgb(18, 24, 30))
-                        .bg(key_color)
+                        .bg(lane_color)
                         .add_modifier(Modifier::BOLD),
                 )
             } else {
                 (
                     '▄',
-                    Style::default().fg(key_color).bg(Color::Rgb(28, 34, 40)),
+                    Style::default().fg(lane_color).bg(Color::Rgb(28, 34, 40)),
                 )
             };
             paint_row(buf, x0, area.y + receptor_row, col_w, glyph, style);
