@@ -18,7 +18,9 @@ use crate::library::{
     import_osz, scan_lazer_mania, scan_playable_library, BeatmapEntry, LazerStore,
 };
 use crate::theme::Theme;
-use crate::ui::{load_and_play, run_select, PlayOptions, SelectAction};
+use crate::ui::{
+    load_and_play, run_main_menu, run_select, run_settings, MainAction, PlayOptions, SelectAction,
+};
 
 #[derive(Debug, Parser)]
 #[command(name = "mania-cli", about = "Terminal osu!mania player for local beatmaps")]
@@ -112,7 +114,7 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
             if let Some(o) = offset {
                 config.offset_ms = o;
             }
-            play_command(&config, target.as_deref())?;
+            play_command(&mut config, target.as_deref())?;
         }
         Commands::Import { osz } => {
             let dest = import_osz(&osz)?;
@@ -147,6 +149,10 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
             }
             println!("offset_ms: {}", config.offset_ms);
             println!(
+                "keys_4k: {} {} {} {}",
+                config.keys_4k[0], config.keys_4k[1], config.keys_4k[2], config.keys_4k[3]
+            );
+            println!(
                 "songs_dir: {}",
                 config
                     .songs_dir
@@ -171,9 +177,8 @@ fn gather_entries(config: &Config) -> anyhow::Result<Vec<BeatmapEntry>> {
     Ok(entries)
 }
 
-fn play_command(config: &Config, target: Option<&str>) -> anyhow::Result<()> {
+fn play_command(config: &mut Config, target: Option<&str>) -> anyhow::Result<()> {
     let theme = Theme::default();
-    let opts = PlayOptions::from_config(config);
 
     // Direct .osu path
     if let Some(t) = target {
@@ -182,6 +187,7 @@ fn play_command(config: &Config, target: Option<&str>) -> anyhow::Result<()> {
             let map = parse_osu_file(&path)?;
             let audio =
                 resolve_audio_for_entry_path(config, &path, &map.audio_filename, map.beatmap_set_id)?;
+            let opts = PlayOptions::from_config(config);
             return with_terminal(|terminal| {
                 load_and_play(terminal, &path, &audio, &theme, opts)?;
                 Ok(())
@@ -189,46 +195,68 @@ fn play_command(config: &Config, target: Option<&str>) -> anyhow::Result<()> {
         }
     }
 
-    let entries = gather_entries(config)?;
-    if entries.is_empty() {
-        anyhow::bail!(
-            "no mania beatmaps found; try `mania-cli import map.osz` or enable lazer scanning"
-        );
-    }
-
     let filter = target.unwrap_or("").to_string();
-    let matches: Vec<&BeatmapEntry> = entries
-        .iter()
-        .filter(|e| filter.is_empty() || e.matches_query(&filter))
-        .collect();
 
-    if matches.len() == 1 && !filter.is_empty() {
-        let e = matches[0];
-        if !e.audio_available() {
-            anyhow::bail!(
-                "audio missing for {}; import the .osz or check lazer realm resolution",
-                e.display_name()
-            );
+    // Unique query match → play directly (skip menu).
+    if !filter.is_empty() {
+        let entries = gather_entries(config)?;
+        let matches: Vec<&BeatmapEntry> = entries
+            .iter()
+            .filter(|e| e.matches_query(&filter))
+            .collect();
+        if matches.len() == 1 {
+            let e = matches[0];
+            if !e.audio_available() {
+                anyhow::bail!(
+                    "audio missing for {}; import the .osz or check lazer realm resolution",
+                    e.display_name()
+                );
+            }
+            let opts = PlayOptions::from_config(config);
+            return with_terminal(|terminal| {
+                load_and_play(terminal, &e.osu_path, &e.audio_path, &theme, opts)?;
+                Ok(())
+            });
         }
-        return with_terminal(|terminal| {
-            load_and_play(terminal, &e.osu_path, &e.audio_path, &theme, opts)?;
-            Ok(())
-        });
     }
 
     with_terminal(|terminal| {
-        match run_select(terminal, &entries, &theme, &filter)? {
-            SelectAction::Quit => Ok(()),
-            SelectAction::Play(idx) => {
-                let e = &entries[idx];
-                if !e.audio_available() {
-                    anyhow::bail!(
-                        "audio missing for {}; import the .osz instead",
-                        e.display_name()
-                    );
+        loop {
+            match run_main_menu(terminal, &theme)? {
+                MainAction::Quit => return Ok(()),
+                MainAction::Settings => {
+                    run_settings(terminal, &theme, config)?;
                 }
-                load_and_play(terminal, &e.osu_path, &e.audio_path, &theme, opts)?;
-                Ok(())
+                MainAction::Solo => {
+                    let entries = gather_entries(config)?;
+                    if entries.is_empty() {
+                        anyhow::bail!(
+                            "no mania beatmaps found; try `mania-cli import map.osz` or enable lazer scanning"
+                        );
+                    }
+                    loop {
+                        match run_select(terminal, &entries, &theme, &filter)? {
+                            SelectAction::Back => break,
+                            SelectAction::Play(idx) => {
+                                let e = &entries[idx];
+                                if !e.audio_available() {
+                                    anyhow::bail!(
+                                        "audio missing for {}; import the .osz instead",
+                                        e.display_name()
+                                    );
+                                }
+                                let opts = PlayOptions::from_config(config);
+                                load_and_play(
+                                    terminal,
+                                    &e.osu_path,
+                                    &e.audio_path,
+                                    &theme,
+                                    opts,
+                                )?;
+                            }
+                        }
+                    }
+                }
             }
         }
     })

@@ -4,10 +4,6 @@ use crossterm::event::KeyCode;
 
 use crate::config::Config;
 
-pub fn default_keys_for(key_count: u8) -> Vec<KeyCode> {
-    default_keys_for_config(key_count, &Config::default())
-}
-
 pub fn default_keys_for_config(key_count: u8, config: &Config) -> Vec<KeyCode> {
     let k = config.keys_4k;
     match key_count {
