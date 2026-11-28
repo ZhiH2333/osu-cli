@@ -15,7 +15,7 @@ use crate::config::Config;
 use crate::game::{GameState, ScoreStats};
 use crate::scores::{map_key_for, ScoreBook};
 use crate::theme::Theme;
-use crate::ui::hud::render_hud;
+use crate::ui::hud::{render_hud, render_progress};
 use crate::ui::keys::{column_for_key, default_keys_for_config};
 use crate::ui::playfield::render_playfield;
 use crate::ui::result::run_result;
@@ -110,6 +110,7 @@ pub fn run_play(
                         Constraint::Length(1),
                         Constraint::Min(10),
                         Constraint::Length(theme.component.hud_height),
+                        Constraint::Length(1),
                     ])
                     .split(frame.area());
 
@@ -119,6 +120,7 @@ pub fn run_play(
                 );
                 render_playfield(frame, chunks[1], &state, theme, time_ms, countdown);
                 render_hud(frame, chunks[2], &state, theme, time_ms);
+                render_progress(frame, chunks[3], &state, theme, time_ms);
             })?;
             last_draw = Instant::now();
         } else {

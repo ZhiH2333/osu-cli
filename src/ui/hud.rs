@@ -1,4 +1,4 @@
-//! HUD — compact score strip.
+//! HUD — compact score strip + song progress.
 
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
@@ -40,4 +40,22 @@ pub fn render_hud(frame: &mut Frame, area: Rect, state: &GameState, theme: &Them
     ]);
 
     frame.render_widget(Paragraph::new(vec![line1, line2]), area);
+}
+
+/// Full-width song progress bar (chart time / last object).
+pub fn render_progress(frame: &mut Frame, area: Rect, state: &GameState, theme: &Theme, time_ms: i32) {
+    let c = &theme.component.hud;
+    let end = state.end_ms.max(1) as f32;
+    let progress = (time_ms.max(0) as f32 / end).clamp(0.0, 1.0);
+    let width = area.width.max(1) as usize;
+    let filled = ((progress * width as f32).round() as usize).min(width);
+    let empty = width.saturating_sub(filled);
+
+    let bar = format!("{}{}", "━".repeat(filled), "─".repeat(empty));
+    let style = if filled == width {
+        c.judge_max
+    } else {
+        c.accent
+    };
+    frame.render_widget(Paragraph::new(Span::styled(bar, style)), area);
 }
