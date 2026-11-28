@@ -2,8 +2,10 @@
 
 use std::fs::File;
 use std::path::Path;
+use std::time::Duration;
 
-use rodio::{Decoder, DeviceSinkBuilder, MixerDeviceSink, Player};
+use rodio::cpal::BufferSize;
+use rodio::{Decoder, DeviceSinkBuilder, MixerDeviceSink, Player, Source};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -20,20 +22,40 @@ pub enum AudioError {
 pub struct AudioPlayer {
     _handle: MixerDeviceSink,
     player: Player,
+    /// Estimated OS buffer latency in milliseconds.
+    pub output_latency_ms: i32,
 }
 
 impl AudioPlayer {
-    pub fn open(path: &Path) -> Result<Self, AudioError> {
-        let handle = DeviceSinkBuilder::open_default_sink()
+    /// Open and queue audio. `lead_in_ms` of silence is prepended so playback
+    /// can start in lockstep with the chart clock (osu!-style intro).
+    pub fn open(path: &Path, lead_in_ms: i32) -> Result<Self, AudioError> {
+        // ~20ms @ 48kHz — rodio's default ~50–100ms makes chart feel early.
+        const TARGET_FRAMES: u32 = 1024;
+        let handle = DeviceSinkBuilder::from_default_device()
+            .map_err(|e| AudioError::Device(e.to_string()))?
+            .with_buffer_size(BufferSize::Fixed(TARGET_FRAMES))
+            .open_stream()
             .map_err(|e| AudioError::Device(e.to_string()))?;
+
+        let sample_rate = handle.config().sample_rate().get();
+        let frames = match handle.config().buffer_size() {
+            BufferSize::Fixed(n) => *n,
+            BufferSize::Default => TARGET_FRAMES,
+        };
+        let output_latency_ms = ((u64::from(frames) * 1000) / u64::from(sample_rate)) as i32;
+
         let player = Player::connect_new(handle.mixer());
+        // Pause before append so the mixer cannot consume samples before play().
+        player.pause();
         let file = File::open(path)?;
         let decoder = Decoder::try_from(file).map_err(|e| AudioError::Decode(e.to_string()))?;
-        player.append(decoder);
-        player.pause();
+        let lead = Duration::from_millis(lead_in_ms.max(0) as u64);
+        player.append(decoder.delay(lead));
         Ok(Self {
             _handle: handle,
             player,
+            output_latency_ms,
         })
     }
 

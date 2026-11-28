@@ -1,6 +1,5 @@
-//! Falling-note playfield — buffer-direct render for lower frame cost.
-//! Visual language mirrors `[RECOMMAND] R Skin` 4K: R/B/B/R column lights,
-//! dark lanes, green judgement line.
+//! Falling-note playfield — allocation-light buffer paint.
+//! Clean dark lanes, solid notes, pink/white 4K accents.
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -12,7 +11,8 @@ use crate::beatmap::Note;
 use crate::game::GameState;
 use crate::theme::Theme;
 
-const APPROACH_MS: i32 = 1100;
+/// Time for a note to fall from top to receptor. Lower = faster scroll.
+pub const APPROACH_MS: i32 = 520;
 
 pub fn render_playfield(
     frame: &mut Frame,
@@ -20,19 +20,24 @@ pub fn render_playfield(
     state: &GameState,
     theme: &Theme,
     time_ms: i32,
+    countdown: Option<&str>,
 ) {
-    let widget = PlayfieldWidget {
-        state,
-        theme,
-        time_ms,
-    };
-    frame.render_widget(widget, area);
+    frame.render_widget(
+        PlayfieldWidget {
+            state,
+            theme,
+            time_ms,
+            countdown,
+        },
+        area,
+    );
 }
 
 struct PlayfieldWidget<'a> {
     state: &'a GameState,
     theme: &'a Theme,
     time_ms: i32,
+    countdown: Option<&'a str>,
 }
 
 impl Widget for PlayfieldWidget<'_> {
@@ -43,44 +48,40 @@ impl Widget for PlayfieldWidget<'_> {
 
         let keys = self.state.key_count as usize;
         let col_w = self.theme.component.column_width.max(5);
-        let gap = self.theme.component.column_gap.max(1);
+        let gap = self.theme.component.column_gap;
         let total_w = keys as u16 * col_w + keys.saturating_sub(1) as u16 * gap;
         let start_x = area.x + area.width.saturating_sub(total_w) / 2;
         let height = area.height;
         let receptor_row = height.saturating_sub(1);
         let bg = self.theme.semantic.colors.playfield_bg;
+        let lane_a = Color::Rgb(14, 14, 18);
+        let lane_b = Color::Rgb(18, 18, 24);
+        let divider = self.theme.semantic.colors.column_divider;
 
-        // Fill background once.
-        for y in area.y..area.y + height {
-            for x in area.x..area.x + area.width {
-                if let Some(cell) = buf.cell_mut((x, y)) {
-                    cell.set_symbol(" ");
-                    cell.set_style(Style::default().bg(bg));
-                }
-            }
+        // Side gutters only (lanes painted below).
+        fill_rect(buf, area.x, area.y, start_x.saturating_sub(area.x), height, bg);
+        let right = start_x + total_w;
+        if right < area.x + area.width {
+            fill_rect(
+                buf,
+                right,
+                area.y,
+                area.x + area.width - right,
+                height,
+                bg,
+            );
         }
 
         let notes = self.state.visible_notes(self.time_ms, APPROACH_MS);
 
-        // Draw columns + notes.
         for c in 0..keys {
             let x0 = start_x + c as u16 * (col_w + gap);
             let col_color = self.theme.component.column_color(c as u8);
             let key_down = self.state.keys_down.get(c).copied().unwrap_or(false);
+            let lane_bg = if c % 2 == 0 { lane_a } else { lane_b };
 
-            // Lane body (subtle).
-            for y in 0..receptor_row {
-                paint_run(
-                    buf,
-                    x0,
-                    area.y + y,
-                    col_w,
-                    " ",
-                    Style::default().bg(Color::Rgb(18, 18, 22)),
-                );
-            }
+            fill_rect(buf, x0, area.y, col_w, receptor_row, lane_bg);
 
-            // Notes in this column.
             for note in notes.iter().filter(|n| n.column as usize == c) {
                 draw_note(
                     buf,
@@ -92,53 +93,61 @@ impl Widget for PlayfieldWidget<'_> {
                     receptor_row,
                     self.time_ms,
                     col_color,
+                    lane_bg,
                 );
             }
 
-            // Judgement / receptor line.
-            let receptor_style = if key_down {
-                Style::default()
-                    .fg(Color::Black)
-                    .bg(col_color)
-                    .add_modifier(Modifier::BOLD)
-            } else {
-                Style::default().fg(col_color).bg(Color::Rgb(24, 24, 28))
-            };
-            let glyph = if key_down { "▀" } else { "▁" };
-            paint_run(
-                buf,
-                x0,
-                area.y + receptor_row,
-                col_w,
-                glyph,
-                receptor_style,
-            );
+            // Hit line just above receptor.
+            if receptor_row > 0 {
+                let line_bg = Color::Rgb(50, 50, 58);
+                fill_rect(buf, x0, area.y + receptor_row - 1, col_w, 1, line_bg);
+                paint_row(
+                    buf,
+                    x0,
+                    area.y + receptor_row - 1,
+                    col_w,
+                    '─',
+                    self.theme.component.playfield.judge_line.bg(line_bg),
+                );
+            }
 
-            // Column gap
-            if c + 1 < keys {
-                let gx = x0 + col_w;
-                for y in 0..height {
-                    if let Some(cell) = buf.cell_mut((gx, area.y + y)) {
-                        cell.set_symbol("│");
-                        cell.set_style(Style::default().fg(Color::Rgb(30, 30, 36)).bg(bg));
-                    }
-                }
+            let (glyph, style) = if key_down {
+                (
+                    '▀',
+                    Style::default()
+                        .fg(Color::Black)
+                        .bg(col_color)
+                        .add_modifier(Modifier::BOLD),
+                )
+            } else {
+                (
+                    '▄',
+                    Style::default()
+                        .fg(col_color)
+                        .bg(Color::Rgb(22, 22, 28)),
+                )
+            };
+            paint_row(buf, x0, area.y + receptor_row, col_w, glyph, style);
+
+            if gap > 0 && c + 1 < keys {
+                fill_rect(buf, x0 + col_w, area.y, gap, height, divider);
             }
         }
 
-        // Green hit line hint above receptor (skin ColourBarline).
-        if receptor_row > 0 {
-            let y = area.y + receptor_row - 1;
-            for c in 0..keys {
-                let x0 = start_x + c as u16 * (col_w + gap);
-                paint_run(
-                    buf,
-                    x0,
-                    y,
-                    col_w,
-                    "─",
-                    self.theme.component.playfield.judge_line,
-                );
+        if let Some(label) = self.countdown {
+            let mid_y = area.y + height / 2;
+            let start = area.x + area.width.saturating_sub(label.len() as u16) / 2;
+            let style = Style::default()
+                .fg(Color::White)
+                .bg(bg)
+                .add_modifier(Modifier::BOLD);
+            for (i, ch) in label.chars().enumerate() {
+                let mut tmp = [0u8; 4];
+                let sym = ch.encode_utf8(&mut tmp);
+                if let Some(cell) = buf.cell_mut((start + i as u16, mid_y)) {
+                    cell.set_symbol(sym);
+                    cell.set_style(style);
+                }
             }
         }
     }
@@ -154,56 +163,50 @@ fn draw_note(
     receptor_row: u16,
     time_ms: i32,
     col_color: Color,
+    _lane_bg: Color,
 ) {
     let y_head = time_to_row(note.time_ms, time_ms, height);
+    // Solid bg fills — no ▓/░ dither (reads as transparent in most terminals).
+    let solid = Style::default().fg(col_color).bg(col_color);
+    let head = Style::default()
+        .fg(Color::Black)
+        .bg(col_color)
+        .add_modifier(Modifier::BOLD);
     if let Some(end) = note.end_ms {
         let y_tail = time_to_row(end, time_ms, height);
         let top = y_head.min(y_tail);
         let bot = y_head.max(y_tail).min(receptor_row);
         for y in top..=bot {
-            let style = if y == y_head.min(receptor_row) {
-                Style::default()
-                    .fg(Color::White)
-                    .bg(col_color)
-                    .add_modifier(Modifier::BOLD)
+            let head_y = y_head.min(receptor_row);
+            if y == head_y {
+                paint_row(buf, x0, area_y + y, col_w, '█', head);
             } else {
-                Style::default().fg(col_color).bg(Color::Rgb(18, 18, 22))
-            };
-            let glyph = if y == y_head.min(receptor_row) {
-                "██"
-            } else {
-                "▓▓"
-            };
-            paint_run(buf, x0, area_y + y, col_w, glyph, style);
+                paint_row(buf, x0, area_y + y, col_w, '█', solid);
+            }
         }
     } else if y_head < receptor_row {
-        paint_run(
-            buf,
-            x0,
-            area_y + y_head,
-            col_w,
-            "██",
-            Style::default()
-                .fg(col_color)
-                .bg(Color::Rgb(18, 18, 22))
-                .add_modifier(Modifier::BOLD),
-        );
+        paint_row(buf, x0, area_y + y_head, col_w, '█', head);
     }
 }
 
-fn paint_run(buf: &mut Buffer, x: u16, y: u16, width: u16, glyph: &str, style: Style) {
-    let area = buf.area;
-    if y < area.y || y >= area.y + area.height {
-        return;
-    }
-    let content = format!("{glyph:^w$}", w = width as usize);
-    for (i, ch) in content.chars().take(width as usize).enumerate() {
-        let cx = x + i as u16;
-        if cx < area.x || cx >= area.x + area.width {
-            continue;
+fn fill_rect(buf: &mut Buffer, x: u16, y: u16, width: u16, height: u16, bg: Color) {
+    let style = Style::default().bg(bg);
+    for row in 0..height {
+        for col in 0..width {
+            if let Some(cell) = buf.cell_mut((x + col, y + row)) {
+                cell.set_symbol(" ");
+                cell.set_style(style);
+            }
         }
-        if let Some(cell) = buf.cell_mut((cx, y)) {
-            cell.set_symbol(&ch.to_string());
+    }
+}
+
+fn paint_row(buf: &mut Buffer, x: u16, y: u16, width: u16, ch: char, style: Style) {
+    let mut tmp = [0u8; 4];
+    let sym = ch.encode_utf8(&mut tmp);
+    for i in 0..width {
+        if let Some(cell) = buf.cell_mut((x + i, y)) {
+            cell.set_symbol(sym);
             cell.set_style(style);
         }
     }

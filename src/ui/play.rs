@@ -5,15 +5,16 @@ use std::time::{Duration, Instant};
 
 use crossterm::event::{self, Event, KeyCode, KeyEventKind};
 use ratatui::layout::{Constraint, Direction, Layout};
-use ratatui::widgets::{Block, Borders, Paragraph};
+use ratatui::text::Span;
+use ratatui::widgets::Paragraph;
 use ratatui::DefaultTerminal;
 
 use crate::audio::{AudioPlayer, Clock};
 use crate::beatmap::{parse_osu_file, Beatmap};
+use crate::config::Config;
 use crate::game::{GameState, ScoreStats};
 use crate::theme::Theme;
 use crate::ui::hud::render_hud;
-use crate::config::Config;
 use crate::ui::keys::{column_for_key, default_keys_for_config};
 use crate::ui::playfield::render_playfield;
 use crate::ui::result::run_result;
@@ -39,8 +40,12 @@ pub fn run_play(
     theme: &Theme,
     opts: PlayOptions,
 ) -> anyhow::Result<ScoreStats> {
-    let audio = AudioPlayer::open(audio_path)?;
-    let mut clock = Clock::new(opts.offset_ms, beatmap.audio_lead_in.max(0));
+    // Audio delay = beatmap lead-in; clock also waits for OS buffer latency so
+    // chart time 0 lines up with the first *heard* sample, not the queued one.
+    let lead_in = beatmap.effective_lead_in_ms();
+    let audio = AudioPlayer::open(audio_path, lead_in)?;
+    let clock_lead = lead_in + audio.output_latency_ms;
+    let mut clock = Clock::new(opts.offset_ms, clock_lead);
     let mut state = GameState::new(beatmap);
     let cfg = Config {
         keys_4k: opts.keys_4k,
@@ -49,10 +54,7 @@ pub fn run_play(
     let keys = default_keys_for_config(beatmap.key_count, &cfg);
 
     clock.start();
-    let mut audio_started = beatmap.audio_lead_in <= 0;
-    if audio_started {
-        audio.play();
-    }
+    audio.play();
 
     let title = beatmap.display_name();
     let mut quit = false;
@@ -61,11 +63,6 @@ pub fn run_play(
 
     loop {
         let time_ms = clock.time_ms();
-        if !audio_started && time_ms >= 0 {
-            audio.play();
-            audio_started = true;
-        }
-
         let _ = state.update(time_ms);
 
         // Drain input every loop for low latency.
@@ -97,37 +94,36 @@ pub fn run_play(
         if state.finished {
             break;
         }
-        if audio_started && audio.is_empty() && state.remaining_notes() == 0 {
+        if time_ms >= 0 && audio.is_empty() && state.remaining_notes() == 0 {
             break;
         }
 
-        // Cap draw rate; keep input loop hot.
-        if last_draw.elapsed() >= DRAW_INTERVAL {
+        let since = last_draw.elapsed();
+        if since >= DRAW_INTERVAL {
             let time_ms = clock.time_ms();
+            let countdown = beatmap.countdown_label(time_ms);
             terminal.draw(|frame| {
                 let chunks = Layout::default()
                     .direction(Direction::Vertical)
                     .constraints([
-                        Constraint::Length(2),
+                        Constraint::Length(1),
                         Constraint::Min(10),
                         Constraint::Length(theme.component.hud_height),
                     ])
                     .split(frame.area());
 
-                let header = Paragraph::new(title.as_str())
-                    .style(theme.component.select.title)
-                    .block(
-                        Block::default()
-                            .borders(Borders::BOTTOM)
-                            .border_style(theme.component.hud.muted),
-                    );
-                frame.render_widget(header, chunks[0]);
-                render_playfield(frame, chunks[1], &state, theme, time_ms);
+                frame.render_widget(
+                    Paragraph::new(Span::styled(title.as_str(), theme.component.select.muted)),
+                    chunks[0],
+                );
+                render_playfield(frame, chunks[1], &state, theme, time_ms, countdown);
                 render_hud(frame, chunks[2], &state, theme, time_ms);
             })?;
             last_draw = Instant::now();
         } else {
-            std::thread::sleep(Duration::from_millis(1));
+            // Sleep just until the next frame instead of a fixed 1ms spin.
+            let wait = (DRAW_INTERVAL - since).min(Duration::from_millis(2));
+            std::thread::sleep(wait);
         }
     }
 

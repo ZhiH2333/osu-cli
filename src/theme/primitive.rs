@@ -1,6 +1,6 @@
 //! Primitive design tokens — raw values with no semantic meaning.
 //!
-//! Palette inspired by `[RECOMMAND] R Skin v2.0` mania colours.
+//! Clean dark mania palette: near-black field, bright column accents.
 
 use ratatui::style::Color;
 
@@ -12,11 +12,11 @@ pub struct PrimitiveColors {
     pub slate_700: Color,
     pub slate_400: Color,
     pub slate_100: Color,
-    /// Skin Combo1 / accent pink.
     pub pink_400: Color,
     pub red_500: Color,
     pub blue_500: Color,
     pub cyan_400: Color,
+    #[allow(dead_code)]
     pub green_400: Color,
     pub yellow_400: Color,
     pub white: Color,
@@ -26,17 +26,17 @@ pub struct PrimitiveColors {
 impl Default for PrimitiveColors {
     fn default() -> Self {
         Self {
-            slate_950: Color::Rgb(12, 12, 14),
-            slate_900: Color::Rgb(28, 28, 32),
-            slate_700: Color::Rgb(55, 55, 62),
-            slate_400: Color::Rgb(140, 140, 150),
-            slate_100: Color::Rgb(236, 236, 240),
-            pink_400: Color::Rgb(255, 100, 250),
-            red_500: Color::Rgb(255, 40, 40),
-            blue_500: Color::Rgb(40, 90, 255),
-            cyan_400: Color::Rgb(50, 230, 255),
-            green_400: Color::Rgb(80, 220, 120),
-            yellow_400: Color::Rgb(255, 212, 0),
+            slate_950: Color::Rgb(8, 8, 10),
+            slate_900: Color::Rgb(16, 16, 20),
+            slate_700: Color::Rgb(42, 42, 50),
+            slate_400: Color::Rgb(130, 130, 140),
+            slate_100: Color::Rgb(232, 232, 238),
+            pink_400: Color::Rgb(255, 120, 200),
+            red_500: Color::Rgb(255, 70, 110),
+            blue_500: Color::Rgb(90, 170, 255),
+            cyan_400: Color::Rgb(120, 240, 255),
+            green_400: Color::Rgb(100, 230, 160),
+            yellow_400: Color::Rgb(255, 210, 80),
             white: Color::Rgb(255, 255, 255),
             black: Color::Rgb(0, 0, 0),
         }
@@ -56,11 +56,11 @@ pub struct PrimitiveSpace {
 impl Default for PrimitiveSpace {
     fn default() -> Self {
         Self {
-            column_width: 7,
+            column_width: 9,
             column_gap: 1,
             receptor_row_height: 1,
             note_height: 1,
-            hud_height: 4,
+            hud_height: 3,
         }
     }
 }

@@ -42,6 +42,7 @@ pub fn parse_osu_str(content: &str) -> Result<Beatmap, ParseError> {
     let mut key_count: Option<u8> = None;
     let mut overall_difficulty = 5.0_f32;
     let mut audio_lead_in = 0_i32;
+    let mut countdown = 1_u8;
     let mut preview_time = -1_i32;
     let mut beatmap_set_id: Option<i64> = None;
     let mut section = String::new();
@@ -64,6 +65,9 @@ pub fn parse_osu_str(content: &str) -> Result<Beatmap, ParseError> {
                         "AudioFilename" => audio_filename = v.to_string(),
                         "Mode" => mode = v.parse().ok(),
                         "AudioLeadIn" => audio_lead_in = v.parse().unwrap_or(0),
+                        "Countdown" => {
+                            countdown = v.parse::<u8>().unwrap_or(1).min(3);
+                        }
                         "PreviewTime" => preview_time = v.parse().unwrap_or(-1),
                         _ => {}
                     }
@@ -137,6 +141,7 @@ pub fn parse_osu_str(content: &str) -> Result<Beatmap, ParseError> {
         key_count,
         overall_difficulty,
         audio_lead_in,
+        countdown,
         preview_time,
         beatmap_set_id,
         notes,
@@ -258,6 +263,40 @@ OverallDifficulty:5
         assert!(map.notes[2].is_hold());
         assert_eq!(map.notes[2].end_ms, Some(1800));
         assert_eq!(map.notes[2].column, 2);
+        assert_eq!(map.countdown, 1);
+        // first note @1000 → auto lead-in 800 so session has 1800ms prep
+        assert_eq!(map.effective_lead_in_ms(), 800);
+    }
+
+    #[test]
+    fn effective_lead_in_respects_audio_lead_in_and_min() {
+        let early = SAMPLE.replace("AudioLeadIn: 0", "AudioLeadIn: 2500");
+        let map = parse_osu_str(&early).expect("parse");
+        assert_eq!(map.effective_lead_in_ms(), 2500);
+
+        // first objects already late enough → no auto pad
+        let late = SAMPLE.replace(
+            "64,192,1000,1,0,0:0:0:0:\n192,192,1200,1,0,0:0:0:0:\n320,192,1400,128,0,1800:0:0:0:0:\n448,192,1600,1,0,0:0:0:0:",
+            "64,192,5000,1,0,0:0:0:0:",
+        );
+        let map = parse_osu_str(&late).expect("parse");
+        assert_eq!(map.effective_lead_in_ms(), 0);
+    }
+
+    #[test]
+    fn countdown_label_sequence() {
+        let map = parse_osu_str(SAMPLE).expect("parse");
+        assert_eq!(map.countdown_label(-2000), None);
+        assert_eq!(map.countdown_label(-1900), Some("3")); // first=1000, remain=2900
+        assert_eq!(map.countdown_label(-500), Some("2"));
+        assert_eq!(map.countdown_label(200), Some("1"));
+        assert_eq!(map.countdown_label(600), Some("GO"));
+        assert_eq!(map.countdown_label(1000), None);
+
+        let off = SAMPLE.replace("Mode: 3", "Countdown: 0\nMode: 3");
+        let map = parse_osu_str(&off).expect("parse");
+        assert_eq!(map.countdown, 0);
+        assert_eq!(map.countdown_label(-1900), None);
     }
 
     #[test]

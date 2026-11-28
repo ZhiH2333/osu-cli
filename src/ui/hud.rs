@@ -1,4 +1,4 @@
-//! HUD — compact score strip inspired by RECOMMAND / lazer result colours.
+//! HUD — compact score strip.
 
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
@@ -8,7 +8,7 @@ use ratatui::Frame;
 use crate::game::{GameState, Judgment};
 use crate::theme::Theme;
 
-pub fn render_hud(frame: &mut Frame, area: Rect, state: &GameState, theme: &Theme, time_ms: i32) {
+pub fn render_hud(frame: &mut Frame, area: Rect, state: &GameState, theme: &Theme, _time_ms: i32) {
     let c = &theme.component.hud;
     let judge_style = match state.last_judgment {
         Some(Judgment::Perfect) => c.judge_perfect,
@@ -29,15 +29,10 @@ pub fn render_hud(frame: &mut Frame, area: Rect, state: &GameState, theme: &Them
         Span::styled(judge_label, judge_style),
     ]);
     let line2 = Line::from(vec![
-        Span::styled("PERFECT ", c.judge_perfect),
-        Span::styled(format!("{}  ", state.stats.perfect), c.primary),
-        Span::styled("GREAT ", c.judge_great),
-        Span::styled(format!("{}  ", state.stats.great), c.primary),
-        Span::styled("GOOD ", c.judge_good),
-        Span::styled(format!("{}  ", state.stats.good), c.primary),
-        Span::styled("MISS ", c.judge_miss),
-        Span::styled(format!("{}  ", state.stats.miss), c.primary),
-        Span::styled(format!("t={time_ms}ms"), c.muted),
+        Span::styled(format!("{} ", state.stats.perfect), c.judge_perfect),
+        Span::styled(format!("{} ", state.stats.great), c.judge_great),
+        Span::styled(format!("{} ", state.stats.good), c.judge_good),
+        Span::styled(format!("{}", state.stats.miss), c.judge_miss),
     ]);
 
     frame.render_widget(Paragraph::new(vec![line1, line2]), area);

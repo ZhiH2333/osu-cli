@@ -278,6 +278,7 @@ mod tests {
             key_count: 4,
             overall_difficulty: 5.0,
             audio_lead_in: 0,
+            countdown: 1,
             preview_time: -1,
             beatmap_set_id: None,
             notes,
