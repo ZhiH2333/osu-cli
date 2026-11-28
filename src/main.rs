@@ -1,13 +1,19 @@
 mod audio;
 mod beatmap;
+mod cli;
+mod config;
 mod game;
 mod library;
 mod theme;
 mod ui;
 
-use theme::Theme;
+use clap::Parser;
+
+use cli::{run, Cli};
 
 fn main() {
-    let _theme = Theme::default();
-    println!("mania-cli");
+    if let Err(err) = run(Cli::parse()) {
+        eprintln!("error: {err:#}");
+        std::process::exit(1);
+    }
 }
