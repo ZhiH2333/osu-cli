@@ -39,18 +39,20 @@ pub struct HitWindows {
     pub perfect: f32,
     pub great: f32,
     pub good: f32,
+    /// Late auto-miss threshold (not used for active taps).
     pub miss: f32,
 }
 
 impl HitWindows {
-    /// Approximate osu!mania windows from OD.
+    /// osu!mania-style windows with a small TUI timing pad on Perfect
+    /// (terminal input/draw quantizes to ~8–16ms).
     pub fn from_od(od: f32) -> Self {
         let od = od.clamp(0.0, 10.0);
         Self {
-            perfect: 16.5 - od * 0.5,
-            great: 64.0 - od * 3.0,
-            good: 97.0 - od * 3.0,
-            miss: 151.0 - od * 3.0,
+            perfect: (16.5 - od * 0.5 + 12.0).max(14.0),
+            great: (64.0 - od * 3.0).max(28.0),
+            good: (97.0 - od * 3.0).max(48.0),
+            miss: (127.0 - od * 3.0).max(64.0),
         }
     }
 
@@ -67,8 +69,10 @@ impl HitWindows {
         }
     }
 
+    /// Active tap/release must land inside the Good window.
+    /// (Pressing inside miss-but-outside-good previously yielded a weird Miss hit.)
     pub fn in_hit_range(&self, delta_ms: f32) -> bool {
-        delta_ms.abs() <= self.miss
+        delta_ms.abs() <= self.good
     }
 }
 
@@ -96,5 +100,13 @@ mod tests {
         assert_eq!(w.judge_delta(-30.0), Judgment::Great);
         assert_eq!(w.judge_delta(70.0), Judgment::Good);
         assert_eq!(w.judge_delta(200.0), Judgment::Miss);
+    }
+
+    #[test]
+    fn active_hit_stops_at_good() {
+        let w = HitWindows::from_od(5.0);
+        assert!(w.in_hit_range(w.good));
+        assert!(!w.in_hit_range(w.good + 1.0));
+        assert!(w.miss > w.good);
     }
 }
