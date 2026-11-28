@@ -7,6 +7,7 @@ Terminal osu!mania player for local beatmaps. Scans your import library, optiona
 - Rust 1.85+ (edition 2024)
 - A terminal that supports raw mode / alternate screen
 - Local mania beatmaps with resolvable audio
+- For precise lazer audio: [.NET SDK 8+](https://dotnet.microsoft.com/download) and a built `lazer-realm-audio` tool (see below)
 
 ## Install / run
 
@@ -23,7 +24,7 @@ mania-cli list "freedom"
 mania-cli list --no-lazer
 mania-cli list --songs ~/osu/Songs
 
-# Play (path, unique query, or interactive select)
+# Play — opens main menu (or direct path / unique query)
 mania-cli play
 mania-cli play "c.s.q.n"
 mania-cli play /path/to/map.osu
@@ -42,21 +43,50 @@ mania-cli config --include-lazer false
 
 Config file: `~/Library/Application Support/mania-cli/config.json` (macOS).
 
-## Controls
+## Main menu (`mania-cli play`)
+
+Lazer-inspired hub:
+
+| Key | Action |
+|-----|--------|
+| `P` / Enter | Solo → song select |
+| `O` | Settings (offset, 4K keys, include_lazer) |
+| Esc | Exit |
+
+Song select: Esc returns to the main menu. Detail panel shows OD / notes / audio / source.
+
+## Controls (gameplay)
 
 | Keys | Mode |
 |------|------|
-| `w d k p` | 4K |
+| `w d k p` (configurable) | 4K |
 | `w d space k p` | 5K |
 | `s w d k p ;` | 6K |
 | `s w d space k p ;` | 7K |
-| Esc | Quit play / select |
+| Esc | Quit play |
+
+## Lazer audio (precise)
+
+Audio is resolved by reading `BeatmapSet.Files` + `AudioFile` from a copied `client.realm` via the C# helper:
+
+```bash
+# install SDK if needed (user-local example)
+curl -fsSL https://dot.net/v1/dotnet-install.sh | bash -s -- --channel 8.0 --install-dir "$HOME/.dotnet"
+export PATH="$HOME/.dotnet:$PATH"
+
+cd tools/lazer-realm-audio
+dotnet build -c Release
+```
+
+Optional: `export MANIA_LAZER_REALM_TOOL=.../bin/Release/net8.0/LazerRealmAudio`
+
+If the tool is missing, mania-cli falls back to duration heuristics. See [tools/lazer-realm-audio/README.md](tools/lazer-realm-audio/README.md).
 
 ## How beatmaps are found
 
 1. **App library** — maps from `mania-cli import` (recommended when audio is missing)
 2. **Classic Songs** — `--songs` or `config.songs_dir`
-3. **osu!(lazer)** — scans `files/` for mania `.osu`, resolves audio via `client.realm` heuristics
+3. **osu!(lazer)** — scans `files/` for mania `.osu`, resolves audio via realm file map (preferred) or heuristics
 
 If a lazer map shows `audio:missing`, import the `.osz` instead.
 
@@ -64,4 +94,4 @@ If a lazer map shows `audio:missing`, import the `.osz` instead.
 
 - This is an offline local player. It does not inject input into the osu! client.
 - Scroll uses absolute timing (no full SV visual track).
-- Global offset is in milliseconds (`--offset` / config).
+- Global offset is in milliseconds (`--offset` / Settings / config).
