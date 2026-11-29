@@ -245,26 +245,45 @@ fn big_glyph(c: char) -> Option<&'static [u8; 5]> {
     }
 }
 
-/// Hollow ring (judge marker) centered in a lane.
+/// Hollow ring matching [`draw_circle_cap`] aspect (cell x, ×4 px y).
 fn draw_circle_ring(
     canvas: &mut PixelCanvas,
     cx0: i32,
     lane_cells: i32,
     center_px: i32,
     color: Rgb,
-    thickness: f64,
 ) {
-    let r = (lane_cells as f64 / 2.0) - 0.35;
-    let inner = (r - thickness.max(0.8)).max(0.4);
+    let r = lane_cells as f64 / 2.0 - 0.15;
+    let inner_r = (r * 0.78).max(0.6);
+    const Y: f64 = 4.0;
     for dx in 0..lane_cells {
-        let ex = (dx as f64 + 0.5) - (lane_cells as f64 / 2.0);
-        for py in (center_px - lane_cells * 4)..=(center_px + lane_cells * 4) {
-            let ey = (py - center_px) as f64 / 8.0;
-            let d2 = ex * ex + ey * ey;
-            if d2 <= r * r && d2 >= inner * inner {
-                canvas.set_pixel(cx0 + dx, py, color);
-            }
+        let ex = (dx as f64 + 0.5) - lane_cells as f64 / 2.0;
+        if ex.abs() >= r {
+            continue;
         }
+        let outer_h = ((r * r - ex * ex).sqrt() * Y).round() as i32;
+        let inner_h = if ex.abs() + 1e-6 < inner_r {
+            ((inner_r * inner_r - ex * ex).sqrt() * Y).round() as i32
+        } else {
+            0
+        };
+        if outer_h <= inner_h {
+            continue;
+        }
+        canvas.fill_rect(
+            cx0 + dx,
+            center_px - outer_h,
+            cx0 + dx,
+            center_px - inner_h,
+            color,
+        );
+        canvas.fill_rect(
+            cx0 + dx,
+            center_px + inner_h,
+            cx0 + dx,
+            center_px + outer_h,
+            color,
+        );
     }
 }
 
@@ -453,7 +472,6 @@ pub fn draw_play(canvas: &mut PixelCanvas, args: &DrawPlayArgs<'_>) -> String {
                     layout.lane_cells,
                     layout.judge_px_y,
                     Rgb::new(150, 155, 165),
-                    0.55,
                 );
             }
         }
