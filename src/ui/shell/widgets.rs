@@ -18,6 +18,7 @@ pub enum HitId {
     SelectSort,
     SelectGroup,
     SelectSearch,
+    SelectList,
     SelectRow(u32),
     SelectDiff(u32),
     SettingsBackdrop,

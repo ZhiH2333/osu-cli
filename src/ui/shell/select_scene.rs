@@ -48,6 +48,8 @@ struct Row {
 
 pub struct SelectScene {
     query: String,
+    /// When true, typed chars edit the query (click search or press `/`).
+    search_focus: bool,
     sort: SetSort,
     group: SetGroup,
     sets: Vec<BeatmapSet>,
@@ -57,11 +59,17 @@ pub struct SelectScene {
     /// Which set is expanded
     expanded: Option<usize>,
     scroll: i32,
+    /// Visible list rows (updated each draw).
+    list_visible: i32,
     covers: CoverCache,
     cover_path: Option<PathBuf>,
     last_move: Instant,
     toast: Option<(String, Instant)>,
-    drag_last_row: Option<i32>,
+    /// Drag-scroll: start row + whether past click threshold.
+    drag_origin_row: Option<i32>,
+    drag_scrolling: bool,
+    /// Row/diff click deferred until mouse-up (so drag can cancel it).
+    pending_list_click: Option<HitId>,
     preview: PreviewPlayer,
     preview_entry: Option<usize>,
     /// Kitty cover sequences to append after canvas flush.
@@ -73,6 +81,7 @@ impl SelectScene {
     pub fn new(entries: &[BeatmapEntry], filter: &str) -> Self {
         let mut s = Self {
             query: filter.to_string(),
+            search_focus: !filter.is_empty(),
             sort: SetSort::Artist,
             group: SetGroup::All,
             sets: Vec::new(),
@@ -80,11 +89,14 @@ impl SelectScene {
             cursor: 0,
             expanded: None,
             scroll: 0,
+            list_visible: 10,
             covers: CoverCache::default(),
             cover_path: None,
             last_move: Instant::now(),
             toast: None,
-            drag_last_row: None,
+            drag_origin_row: None,
+            drag_scrolling: false,
+            pending_list_click: None,
             preview: PreviewPlayer::default(),
             preview_entry: None,
             kitty_extra: String::new(),
@@ -434,29 +446,36 @@ impl SelectScene {
         let inner = area.shrink(1);
         // Search + controls
         let search = Rect::new(inner.x, inner.y, inner.w, 2);
-        draw_panel(canvas, search, 1, palette::BG_CARD);
+        draw_panel(
+            canvas,
+            search,
+            1,
+            if self.search_focus {
+                palette::BG_CARD_SEL
+            } else {
+                palette::BG_CARD
+            },
+        );
         let q = if self.query.is_empty() {
-            "search…".to_string()
+            if self.search_focus {
+                "▌ type to search".to_string()
+            } else {
+                "/  search…".to_string()
+            }
+        } else if self.search_focus {
+            format!("/ {}▌", self.query)
         } else {
             format!("/ {}", self.query)
         };
         draw_label(
             canvas,
             search.x + 1,
-            search.y + 0,
+            search.y,
             &truncate(&q, (search.w - 2).max(0) as usize),
-            if self.query.is_empty() {
-                palette::TEXT_DIM
-            } else {
-                palette::TEXT
-            },
+            palette::TEXT,
         );
         hits.push(HitId::SelectSearch, search);
 
-        let sort_label = match self.sort {
-            SetSort::Artist => "Sort: Artist",
-            SetSort::Title => "Sort: Title",
-        };
         let group_label = match self.group {
             SetGroup::All => "Group: All",
             SetGroup::Artist => "Group: Artist",
@@ -466,7 +485,7 @@ impl SelectScene {
             hits,
             HitId::SelectSort,
             Rect::new(inner.x, inner.y + 3, 16, 2),
-            sort_label,
+            self.sort.label(),
             palette::BG_CARD,
             palette::TEXT,
             false,
@@ -484,6 +503,7 @@ impl SelectScene {
 
         let list_y0 = inner.y + 6;
         let list_h = (inner.y1() - list_y0 + 1).max(1);
+        self.list_visible = list_h;
         let visible = list_h as usize;
         // Keep cursor in view
         if self.cursor < self.scroll as usize {
@@ -492,7 +512,9 @@ impl SelectScene {
         if self.cursor >= self.scroll as usize + visible {
             self.scroll = (self.cursor + 1).saturating_sub(visible) as i32;
         }
-        self.scroll = self.scroll.clamp(0, self.rows.len().saturating_sub(1) as i32);
+        self.clamp_scroll();
+        let list_rect = Rect::new(inner.x, list_y0, inner.w, list_h);
+        hits.push(HitId::SelectList, list_rect);
 
         let start = self.scroll as usize;
         let end = (start + visible).min(self.rows.len());
@@ -580,6 +602,20 @@ impl SelectScene {
         }
     }
 
+    fn scroll_max(&self) -> i32 {
+        (self.rows.len() as i32 - self.list_visible).max(0)
+    }
+
+    fn clamp_scroll(&mut self) {
+        self.scroll = self.scroll.clamp(0, self.scroll_max());
+    }
+
+    fn scroll_by(&mut self, delta: i32) {
+        self.scroll += delta;
+        self.clamp_scroll();
+        self.last_move = Instant::now();
+    }
+
     pub fn handle(
         &mut self,
         ev: &ShellEvent,
@@ -587,38 +623,97 @@ impl SelectScene {
         entries: &[BeatmapEntry],
     ) -> SelectNav {
         match ev {
-            ShellEvent::Key(k) => self.handle_key(k.code, entries),
-            ShellEvent::Click { col, row } => self.handle_click(*col as i32, *row as i32, hits, entries),
+            ShellEvent::Key(k) => self.handle_key(k, entries),
+            ShellEvent::Click { col, row } => {
+                self.drag_origin_row = Some(*row as i32);
+                self.drag_scrolling = false;
+                self.pending_list_click = None;
+                match hits.hit(*col as i32, *row as i32) {
+                    Some(id @ HitId::SelectRow(_)) | Some(id @ HitId::SelectDiff(_)) => {
+                        self.pending_list_click = Some(id);
+                        SelectNav::None
+                    }
+                    _ => self.handle_click(*col as i32, *row as i32, hits, entries),
+                }
+            }
             ShellEvent::Drag { col: _, row } => {
                 let r = *row as i32;
-                if let Some(prev) = self.drag_last_row {
-                    let dy = r - prev;
-                    if dy != 0 {
-                        self.scroll = (self.scroll - dy).max(0);
-                        self.last_move = Instant::now();
+                if let Some(origin) = self.drag_origin_row {
+                    let dy = r - origin;
+                    if !self.drag_scrolling && dy.abs() >= 1 {
+                        self.drag_scrolling = true;
+                        self.pending_list_click = None;
+                    }
+                    if self.drag_scrolling {
+                        // Finger moves down → content follows (scroll up).
+                        self.scroll_by(-dy);
+                        self.drag_origin_row = Some(r);
                     }
                 }
-                self.drag_last_row = Some(r);
                 SelectNav::None
             }
-            ShellEvent::Release { .. } => {
-                self.drag_last_row = None;
-                SelectNav::None
+            ShellEvent::Release { col, row } => {
+                let nav = if !self.drag_scrolling {
+                    if let Some(id) = self.pending_list_click.take() {
+                        self.apply_list_hit(id, entries)
+                    } else {
+                        // Tap without drag on empty list area.
+                        let _ = (col, row);
+                        SelectNav::None
+                    }
+                } else {
+                    SelectNav::None
+                };
+                self.drag_origin_row = None;
+                self.drag_scrolling = false;
+                self.pending_list_click = None;
+                nav
             }
             ShellEvent::Scroll { delta, .. } => {
-                self.scroll = (self.scroll + delta).max(0);
-                self.last_move = Instant::now();
+                // Wheel: amplify so trackpads feel usable.
+                self.scroll_by(*delta * 3);
                 SelectNav::None
             }
             _ => SelectNav::None,
         }
     }
 
-    fn handle_key(&mut self, code: KeyCode, entries: &[BeatmapEntry]) -> SelectNav {
+    fn handle_key(&mut self, key: &crossterm::event::KeyEvent, entries: &[BeatmapEntry]) -> SelectNav {
+        use crossterm::event::KeyModifiers;
+        let code = key.code;
+
+        // Ctrl+F focuses search.
+        if key.modifiers.contains(KeyModifiers::CONTROL)
+            && matches!(code, KeyCode::Char('f') | KeyCode::Char('F'))
+        {
+            self.search_focus = true;
+            return SelectNav::None;
+        }
+
         match code {
-            KeyCode::Esc => SelectNav::Back,
-            KeyCode::Enter => self.activate(entries),
+            KeyCode::Esc => {
+                if self.search_focus {
+                    self.search_focus = false;
+                    return SelectNav::None;
+                }
+                if !self.query.is_empty() {
+                    self.query.clear();
+                    self.rebuild(entries);
+                    self.cursor = 0;
+                    self.last_move = Instant::now();
+                    return SelectNav::None;
+                }
+                SelectNav::Back
+            }
+            KeyCode::Enter => {
+                if self.search_focus {
+                    self.search_focus = false;
+                    return SelectNav::None;
+                }
+                self.activate(entries)
+            }
             KeyCode::Up => {
+                self.search_focus = false;
                 if self.cursor > 0 {
                     self.cursor -= 1;
                     self.skip_headers(-1);
@@ -627,6 +722,7 @@ impl SelectScene {
                 SelectNav::None
             }
             KeyCode::Down => {
+                self.search_focus = false;
                 if self.cursor + 1 < self.rows.len() {
                     self.cursor += 1;
                     self.skip_headers(1);
@@ -634,18 +730,63 @@ impl SelectScene {
                 }
                 SelectNav::None
             }
-            KeyCode::Backspace => {
-                self.query.pop();
-                self.rebuild(entries);
+            KeyCode::PageUp => {
+                self.search_focus = false;
+                let step = self.list_visible.max(1);
+                self.cursor = self.cursor.saturating_sub(step as usize);
+                self.skip_headers(-1);
+                self.scroll_by(-step);
+                SelectNav::None
+            }
+            KeyCode::PageDown => {
+                self.search_focus = false;
+                let step = self.list_visible.max(1) as usize;
+                self.cursor = (self.cursor + step).min(self.rows.len().saturating_sub(1));
+                self.skip_headers(1);
+                self.scroll_by(step as i32);
+                SelectNav::None
+            }
+            KeyCode::Home => {
+                self.search_focus = false;
                 self.cursor = 0;
+                self.skip_headers(1);
+                self.scroll = 0;
                 self.last_move = Instant::now();
                 SelectNav::None
             }
-            KeyCode::Char(ch) => {
-                self.query.push(ch);
-                self.rebuild(entries);
-                self.cursor = 0;
+            KeyCode::End => {
+                self.search_focus = false;
+                self.cursor = self.rows.len().saturating_sub(1);
+                self.skip_headers(-1);
+                self.scroll = self.scroll_max();
                 self.last_move = Instant::now();
+                SelectNav::None
+            }
+            KeyCode::Backspace => {
+                if self.search_focus || !self.query.is_empty() {
+                    self.search_focus = true;
+                    self.query.pop();
+                    self.rebuild(entries);
+                    self.cursor = 0;
+                    self.scroll = 0;
+                    self.last_move = Instant::now();
+                }
+                SelectNav::None
+            }
+            KeyCode::Char('/') if !self.search_focus => {
+                self.search_focus = true;
+                SelectNav::None
+            }
+            KeyCode::Char(ch) => {
+                // Always allow typing into search (focus on first char).
+                self.search_focus = true;
+                if !ch.is_control() {
+                    self.query.push(ch);
+                    self.rebuild(entries);
+                    self.cursor = 0;
+                    self.scroll = 0;
+                    self.last_move = Instant::now();
+                }
                 SelectNav::None
             }
             _ => SelectNav::None,
@@ -685,15 +826,18 @@ impl SelectScene {
             }
             Some(HitId::SelectRandom) => self.random_play(entries),
             Some(HitId::SelectOptions) => SelectNav::OpenSettings,
+            Some(HitId::SelectSearch) => {
+                self.search_focus = true;
+                SelectNav::None
+            }
             Some(HitId::SelectSort) => {
-                self.sort = match self.sort {
-                    SetSort::Artist => SetSort::Title,
-                    SetSort::Title => SetSort::Artist,
-                };
+                self.search_focus = false;
+                self.sort = self.sort.next();
                 self.rebuild(entries);
                 SelectNav::None
             }
             Some(HitId::SelectGroup) => {
+                self.search_focus = false;
                 self.group = match self.group {
                     SetGroup::All => SetGroup::Artist,
                     SetGroup::Artist => SetGroup::All,
@@ -701,7 +845,25 @@ impl SelectScene {
                 self.rebuild(entries);
                 SelectNav::None
             }
-            Some(HitId::SelectRow(i)) => {
+            Some(HitId::SelectRow(_)) | Some(HitId::SelectDiff(_)) => {
+                // Handled via pending_list_click on release.
+                SelectNav::None
+            }
+            Some(HitId::SelectList) => {
+                self.search_focus = false;
+                SelectNav::None
+            }
+            _ => {
+                self.search_focus = false;
+                SelectNav::None
+            }
+        }
+    }
+
+    fn apply_list_hit(&mut self, id: HitId, entries: &[BeatmapEntry]) -> SelectNav {
+        match id {
+            HitId::SelectRow(i) => {
+                self.search_focus = false;
                 let i = i as usize;
                 self.cursor = i;
                 self.last_move = Instant::now();
@@ -717,7 +879,6 @@ impl SelectScene {
                         self.expanded = Some(set_i);
                     }
                     self.rebuild_rows(entries);
-                    // Keep cursor on the set row
                     if let Some(pos) = self
                         .rows
                         .iter()
@@ -728,7 +889,8 @@ impl SelectScene {
                 }
                 SelectNav::None
             }
-            Some(HitId::SelectDiff(i)) => {
+            HitId::SelectDiff(i) => {
+                self.search_focus = false;
                 self.cursor = i as usize;
                 self.last_move = Instant::now();
                 self.activate(entries)
