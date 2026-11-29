@@ -20,10 +20,7 @@ use crate::library::{
 };
 use crate::scores::ScoreBook;
 use crate::theme::Theme;
-use crate::ui::{
-    draw_copy_lazer_status, load_and_play, run_main_menu, run_select, run_settings,
-    wait_copy_lazer_dismiss, MainAction, PlayOptions, SelectAction,
-};
+use crate::ui::{load_and_play, run_shell, PlayOptions};
 
 #[derive(Debug, Parser)]
 #[command(name = "mania-cli", about = "Terminal osu!mania player for local beatmaps")]
@@ -254,84 +251,17 @@ fn play_command(config: &mut Config, target: Option<&str>) -> anyhow::Result<()>
         }
     }
 
+    let start_in_select = !filter.is_empty();
     with_terminal(|terminal| {
-        loop {
-            match run_main_menu(terminal, &theme)? {
-                MainAction::Quit => return Ok(()),
-                MainAction::Settings => {
-                    run_settings(terminal, &theme, config)?;
-                }
-                MainAction::CopyLazer => {
-                    run_copy_lazer(terminal, &theme, config)?;
-                }
-                MainAction::Solo => {
-                    let entries = gather_entries(config)?;
-                    if entries.is_empty() {
-                        anyhow::bail!(
-                            "no mania beatmaps found; try `mania-cli import map.osz` or enable lazer scanning"
-                        );
-                    }
-                    loop {
-                        match run_select(terminal, &entries, &theme, &filter, &scores)? {
-                            SelectAction::Back => break,
-                            SelectAction::Play(idx) => {
-                                let e = &entries[idx];
-                                if !e.audio_available() {
-                                    anyhow::bail!(
-                                        "audio missing for {}; import the .osz instead",
-                                        e.display_name()
-                                    );
-                                }
-                                let opts = PlayOptions::from_config(config);
-                                load_and_play(
-                                    terminal,
-                                    &e.osu_path,
-                                    &e.audio_path,
-                                    &theme,
-                                    opts,
-                                    &mut scores,
-                                )?;
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        run_shell(
+            terminal,
+            config,
+            &theme,
+            &mut scores,
+            &filter,
+            start_in_select,
+        )
     })
-}
-
-fn run_copy_lazer(
-    terminal: &mut ratatui::DefaultTerminal,
-    theme: &Theme,
-    config: &Config,
-) -> anyhow::Result<()> {
-    let mut lines: Vec<String> = vec!["starting…".into()];
-    draw_copy_lazer_status(terminal, theme, &lines, false)?;
-
-    let result = import_lazer_maps(&config.lazer_dir, false, |msg| {
-        lines.push(msg.to_string());
-        if lines.len() > 36 {
-            let drop = lines.len() - 36;
-            lines.drain(0..drop);
-        }
-        let _ = draw_copy_lazer_status(terminal, theme, &lines, false);
-    });
-
-    match result {
-        Ok(stats) => lines.push(format!(
-            "done: imported {} · skipped {} · linked {} · copied {} · missing {} · errors {}",
-            stats.imported,
-            stats.skipped,
-            stats.files_linked,
-            stats.files_copied,
-            stats.missing,
-            stats.errors
-        )),
-        Err(e) => lines.push(format!("failed: {e}")),
-    }
-    draw_copy_lazer_status(terminal, theme, &lines, true)?;
-    wait_copy_lazer_dismiss()?;
-    Ok(())
 }
 
 fn resolve_audio_for_entry_path(
