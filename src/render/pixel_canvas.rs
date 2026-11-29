@@ -267,6 +267,21 @@ impl PixelCanvas {
         self.fill_round_rect_cells(cx0, cy0, cx1, cy1, 0, color);
     }
 
+    /// Sample a representative pixel color for one terminal cell, if any lit.
+    fn sample_cell_pixel(&self, cx: i32, cy: i32) -> Option<Rgb> {
+        if cx < 0 || cy < 0 || cx >= self.cols || cy >= self.rows {
+            return None;
+        }
+        // Prefer the vertical middle of the cell (where glyphs sit).
+        for s in [3, 4, 2, 5, 1, 6, 0, 7] {
+            let pidx = ((cy * 8 + s) * self.cols + cx) as usize;
+            if self.on[pidx] != 0 {
+                return Some(self.px[pidx]);
+            }
+        }
+        None
+    }
+
     /// Clear text glyphs in a cell rectangle (keeps pixels).
     pub fn clear_text_cells(&mut self, mut cx0: i32, mut cy0: i32, mut cx1: i32, mut cy1: i32) {
         if cx1 < cx0 {
@@ -390,12 +405,17 @@ impl PixelCanvas {
                     cell.fr = c.r;
                     cell.fg = c.g;
                     cell.fb = c.b;
-                    if self.bg_on[cidx] != 0 {
-                        let b = self.bg_color[cidx];
-                        cell.br = b.r;
-                        cell.bg = b.g;
-                        cell.bb = b.b;
-                    }
+                    // Prefer explicit bg, else sample pixel underlay so text
+                    // does not sit on default black over colored panels.
+                    let under = if self.bg_on[cidx] != 0 {
+                        self.bg_color[cidx]
+                    } else {
+                        self.sample_cell_pixel(x, y)
+                            .unwrap_or(Rgb::new(18, 18, 24))
+                    };
+                    cell.br = under.r;
+                    cell.bg = under.g;
+                    cell.bb = under.b;
                 } else {
                     let mut first = -1i32;
                     let mut last = -1i32;
