@@ -57,9 +57,11 @@ impl Default for ScoreStats {
 }
 
 impl ScoreStats {
+    /// osu!mania hit accuracy: 100% before any judgments, then
+    /// `(300·P + 200·G + 100·Go + 50·B) / (300 · total)`.
     pub fn accuracy(&self) -> f32 {
         if self.total_units == 0 {
-            return 0.0;
+            return 100.0;
         }
         self.points_accum as f32 / (self.total_units as f32 * 300.0) * 100.0
     }
