@@ -245,6 +245,29 @@ fn big_glyph(c: char) -> Option<&'static [u8; 5]> {
     }
 }
 
+/// Hollow ring (judge marker) centered in a lane.
+fn draw_circle_ring(
+    canvas: &mut PixelCanvas,
+    cx0: i32,
+    lane_cells: i32,
+    center_px: i32,
+    color: Rgb,
+    thickness: f64,
+) {
+    let r = (lane_cells as f64 / 2.0) - 0.35;
+    let inner = (r - thickness.max(0.8)).max(0.4);
+    for dx in 0..lane_cells {
+        let ex = (dx as f64 + 0.5) - (lane_cells as f64 / 2.0);
+        for py in (center_px - lane_cells * 4)..=(center_px + lane_cells * 4) {
+            let ey = (py - center_px) as f64 / 8.0;
+            let d2 = ex * ex + ey * ey;
+            if d2 <= r * r && d2 >= inner * inner {
+                canvas.set_pixel(cx0 + dx, py, color);
+            }
+        }
+    }
+}
+
 fn draw_circle_cap(
     canvas: &mut PixelCanvas,
     cx0: i32,
@@ -410,14 +433,31 @@ pub fn draw_play(canvas: &mut PixelCanvas, args: &DrawPlayArgs<'_>) -> String {
         );
     }
 
-    // Judge line
-    canvas.fill_rect(
-        layout.origin_col,
-        layout.judge_px_y - 1,
-        layout.origin_col + layout.play_cells - 1,
-        layout.judge_px_y + 1,
-        WHITE,
-    );
+    // Judge: bar stays a line; round skins use a ring per lane.
+    match args.note_shape {
+        NoteShape::Bar => {
+            canvas.fill_rect(
+                layout.origin_col,
+                layout.judge_px_y - 1,
+                layout.origin_col + layout.play_cells - 1,
+                layout.judge_px_y + 1,
+                WHITE,
+            );
+        }
+        NoteShape::Round | NoteShape::RoundKitty => {
+            for c in 0..key_count {
+                let cx0 = layout.origin_col + c as i32 * layout.lane_cells;
+                draw_circle_ring(
+                    canvas,
+                    cx0,
+                    layout.lane_cells,
+                    layout.judge_px_y,
+                    Rgb::new(150, 155, 165),
+                    0.55,
+                );
+            }
+        }
+    }
 
     // Big combo under notes
     let combo_cx = layout.origin_col + layout.play_cells / 2;
