@@ -94,6 +94,25 @@ pub struct BeatmapSet {
 pub enum SetSort {
     Artist,
     Title,
+    Stars,
+}
+
+impl SetSort {
+    pub fn next(self) -> Self {
+        match self {
+            Self::Artist => Self::Title,
+            Self::Title => Self::Stars,
+            Self::Stars => Self::Artist,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Artist => "Sort: Artist",
+            Self::Title => "Sort: Title",
+            Self::Stars => "Sort: Stars",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -139,8 +158,8 @@ pub fn build_sets(
     for set in map.values_mut() {
         set.diffs.sort_by(|&a, &b| {
             entries[a]
-                .overall_difficulty
-                .partial_cmp(&entries[b].overall_difficulty)
+                .stars
+                .partial_cmp(&entries[b].stars)
                 .unwrap_or(std::cmp::Ordering::Equal)
                 .then(entries[a].version.cmp(&entries[b].version))
         });
@@ -159,6 +178,21 @@ pub fn build_sets(
                 .to_lowercase()
                 .cmp(&b.title.to_lowercase())
                 .then(a.artist.to_lowercase().cmp(&b.artist.to_lowercase()))
+        }),
+        SetSort::Stars => sets.sort_by(|a, b| {
+            let sa = a
+                .diffs
+                .iter()
+                .map(|&i| entries[i].stars)
+                .fold(0.0_f32, f32::max);
+            let sb = b
+                .diffs
+                .iter()
+                .map(|&i| entries[i].stars)
+                .fold(0.0_f32, f32::max);
+            sb.partial_cmp(&sa)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then(a.title.to_lowercase().cmp(&b.title.to_lowercase()))
         }),
     }
     sets
