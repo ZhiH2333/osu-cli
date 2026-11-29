@@ -1,32 +1,25 @@
-//! Hit sound: map sample if present, otherwise a short synthesized click.
+//! Hit sound samples: map file if present, otherwise a short synthesized click.
+//! Playback goes through [`AudioPlayer::play_oneshot`] on the shared BGM mixer.
 
 use std::f32::consts::PI;
 use std::fs::File;
-use std::num::NonZeroU16;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
 
-use rodio::buffer::SamplesBuffer;
-use rodio::{Decoder, DeviceSinkBuilder, MixerDeviceSink, Player, Source};
+use rodio::{Decoder, Source};
+
+use crate::audio::AudioPlayer;
 
 pub struct HitSound {
-    _handle: MixerDeviceSink,
-    player: Player,
     samples: Arc<[f32]>,
     sample_rate: NonZeroU32,
     volume: f32,
 }
 
 impl HitSound {
-    pub fn open(map_dir: Option<&Path>, volume: f32) -> anyhow::Result<Self> {
-        let handle = DeviceSinkBuilder::from_default_device()
-            .map_err(|e| anyhow::anyhow!("hitsound device: {e}"))?
-            .open_stream()
-            .map_err(|e| anyhow::anyhow!("hitsound stream: {e}"))?;
-        let player = Player::connect_new(handle.mixer());
-
+    /// Always succeeds: falls back to a synthesized click if no map sample loads.
+    pub fn open(map_dir: Option<&Path>, volume: f32) -> Self {
         let (samples, sample_rate) = if let Some(dir) = map_dir {
             if let Some(path) = find_hit_sound(dir) {
                 load_file_mono(&path).unwrap_or_else(|_| synthesize())
@@ -37,26 +30,19 @@ impl HitSound {
             synthesize()
         };
 
-        let hs = Self {
-            _handle: handle,
-            player,
+        Self {
             samples: samples.into(),
             sample_rate,
             volume: volume.clamp(0.0, 1.0),
-        };
-        hs.player.set_volume(hs.volume);
-        Ok(hs)
+        }
     }
 
     pub fn set_volume(&mut self, volume: f32) {
         self.volume = volume.clamp(0.0, 1.0);
-        self.player.set_volume(self.volume);
     }
 
-    pub fn play(&self) {
-        let ch = NonZeroU16::new(1).unwrap();
-        let buf = SamplesBuffer::new(ch, self.sample_rate, self.samples.to_vec());
-        self.player.append(buf);
+    pub fn play(&self, audio: &AudioPlayer) {
+        audio.play_oneshot(&self.samples, self.sample_rate, self.volume);
     }
 }
 
@@ -111,9 +97,4 @@ fn synthesize() -> (Vec<f32>, NonZeroU32) {
         data.push(v);
     }
     (data, sr)
-}
-
-#[allow(dead_code)]
-pub fn silence_duration() -> Duration {
-    Duration::from_millis(50)
 }

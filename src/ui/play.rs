@@ -1,6 +1,5 @@
 //! Interactive play session — PixelCanvas play scene.
 
-use std::collections::VecDeque;
 use std::io::{stdout, Write};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -23,8 +22,7 @@ use crate::scores::{map_key_for, ScoreBook};
 use crate::theme::Theme;
 use crate::ui::keys::{column_for_key, default_keys_for_config};
 use crate::ui::play_scene::{
-    self, draw_play, draw_result, DrawPlayArgs, ErrMark, Flash, ResultData, BASE_APPROACH_MS,
-    MAX_ERR_MARKS,
+    self, draw_play, draw_result, DrawPlayArgs, Flash, ResultData, BASE_APPROACH_MS,
 };
 
 const SKIP_LEAD_MS: f64 = 2000.0;
@@ -89,7 +87,11 @@ pub fn run_play(
     _theme: &Theme,
     opts: PlayOptions,
 ) -> anyhow::Result<(ScoreStats, bool, String)> {
-    let map_dir = beatmap.path.as_ref().and_then(|p| p.parent());
+    let map_dir_owned = beatmap
+        .path
+        .as_ref()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+        .or_else(|| audio_path.parent().map(|d| d.to_path_buf()));
     let title = beatmap.display_name();
 
     // Leave ratatui buffer; take over raw stdout for PixelCanvas.
@@ -99,7 +101,13 @@ pub fn run_play(
         out.flush()?;
     }
 
-    let result = play_loop(beatmap, audio_path, map_dir, &title, opts);
+    let result = play_loop(
+        beatmap,
+        audio_path,
+        map_dir_owned.as_deref(),
+        &title,
+        opts,
+    );
 
     // Restore a clean screen for ratatui callers.
     {
@@ -173,7 +181,7 @@ fn play_once(
     let keys = default_keys_for_config(beatmap.key_count, &cfg);
     let key_labels = key_chars(&keys);
 
-    let hitsound = HitSound::open(map_dir, opts.effect_volume).ok();
+    let hitsound = HitSound::open(map_dir, opts.effect_volume);
 
     let note_inputs: Vec<(i32, Option<i32>, u8)> = beatmap
         .notes
@@ -224,7 +232,6 @@ fn play_once(
     let (cols, rows) = size()?;
     let mut canvas = PixelCanvas::new(cols as i32, rows as i32);
     let mut flashes: Vec<Option<Flash>> = vec![None; beatmap.key_count as usize];
-    let mut err_marks: VecDeque<ErrMark> = VecDeque::new();
 
     let mut paused = false;
     let mut pause_sel = 0usize;
@@ -260,22 +267,10 @@ fn play_once(
                             judgment: ev.judgment,
                         });
                     }
-                    if ev.err_ms != 0.0 || matches!(ev.judgment, crate::game::Judgment::Perfect) {
-                        err_marks.push_back(ErrMark {
-                            err_ms: ev.err_ms,
-                            judgment: ev.judgment,
-                            at: frame_start,
-                        });
-                        while err_marks.len() > MAX_ERR_MARKS {
-                            err_marks.pop_front();
-                        }
-                    }
                 }
             }
             if hit {
-                if let Some(hs) = &hitsound {
-                    hs.play();
-                }
+                hitsound.play(&audio);
             }
         }
 
@@ -393,19 +388,7 @@ fn play_once(
                                     at: Instant::now(),
                                     judgment: ev.judgment,
                                 });
-                                err_marks.push_back(ErrMark {
-                                    err_ms: ev.err_ms,
-                                    judgment: ev.judgment,
-                                    at: Instant::now(),
-                                });
-                                while err_marks.len() > MAX_ERR_MARKS {
-                                    err_marks.pop_front();
-                                }
-                                if let Some(hs) = &hitsound {
-                                    hs.play();
-                                }
-                            } else if matches!(ev.judgment, crate::game::Judgment::Miss) {
-                                // Miss from press: no flash/hitsound
+                                hitsound.play(&audio);
                             }
                         }
                     }
@@ -416,17 +399,7 @@ fn play_once(
                                     at: Instant::now(),
                                     judgment: ev.judgment,
                                 });
-                                err_marks.push_back(ErrMark {
-                                    err_ms: ev.err_ms,
-                                    judgment: ev.judgment,
-                                    at: Instant::now(),
-                                });
-                                while err_marks.len() > MAX_ERR_MARKS {
-                                    err_marks.pop_front();
-                                }
-                                if let Some(hs) = &hitsound {
-                                    hs.play();
-                                }
+                                hitsound.play(&audio);
                             }
                         }
                     }
@@ -487,7 +460,6 @@ fn play_once(
                 note_scale: opts.note_scale,
                 keys: &key_labels,
                 flashes: &flashes,
-                err_marks: &err_marks,
                 frame_now: frame_start,
                 live: live_est,
                 paused,

@@ -1,9 +1,12 @@
 //! Audio playback via rodio 0.23.
 
 use std::fs::File;
+use std::num::{NonZeroU16, NonZeroU32};
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
+use rodio::buffer::SamplesBuffer;
 use rodio::cpal::BufferSize;
 use rodio::{Decoder, DeviceSinkBuilder, MixerDeviceSink, Player, Source};
 use thiserror::Error;
@@ -22,7 +25,7 @@ pub enum AudioError {
 
 /// Owns the device sink and player for the play session.
 pub struct AudioPlayer {
-    _handle: MixerDeviceSink,
+    handle: MixerDeviceSink,
     player: Player,
     /// Estimated OS buffer latency in milliseconds.
     pub output_latency_ms: i32,
@@ -57,11 +60,19 @@ impl AudioPlayer {
         let lead = Duration::from_millis(lead_in_ms.max(0) as u64);
         player.append(decoder.delay(lead));
         Ok(Self {
-            _handle: handle,
+            handle,
             player,
             output_latency_ms,
             lead_in_ms: lead_in_ms.max(0),
         })
+    }
+
+    /// Fire-and-forget one-shot into the same mixer as BGM (overlaps freely).
+    pub fn play_oneshot(&self, samples: &Arc<[f32]>, sample_rate: NonZeroU32, volume: f32) {
+        let ch = NonZeroU16::new(1).unwrap();
+        let vol = volume.clamp(0.0, 1.0);
+        let buf = SamplesBuffer::new(ch, sample_rate, samples.to_vec()).amplify(vol);
+        self.handle.mixer().add(buf);
     }
 
     pub fn play(&self) {

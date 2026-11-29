@@ -1,10 +1,8 @@
 //! PixelCanvas play / result scene drawing (eighth-block skin).
 
-use std::collections::VecDeque;
 use std::time::Instant;
 
 use crate::config::NoteShape;
-use crate::game::judge::HIT_WINDOW_MS;
 use crate::game::rating::RatingEstimate;
 use crate::game::state::HIST_BINS;
 use crate::game::{GameState, Judgment, ScoreStats};
@@ -13,10 +11,10 @@ use crate::render::{PixelCanvas, Rgb};
 use crate::scores::grade_for;
 
 pub const BASE_APPROACH_MS: f64 = 550.0;
-pub const FLASH_DUR_S: f64 = 0.18;
-pub const ERR_FADE_S: f64 = 2.0;
-pub const MAX_ERR_MARKS: usize = 24;
+/// Hit flash duration: fade-in then fade-out (triangle envelope).
+pub const FLASH_DUR_S: f64 = 0.28;
 pub const BG_DIM: f64 = 0.45;
+const COMBO_NY: i32 = 8;
 
 pub const WHITE: Rgb = Rgb::new(235, 235, 235);
 pub const GRAY: Rgb = Rgb::new(130, 130, 130);
@@ -60,13 +58,6 @@ fn grade_rgb(g: &str) -> Rgb {
         Some('D') => Rgb::new(230, 41, 55),
         _ => SKY,
     }
-}
-
-#[derive(Clone, Copy)]
-pub struct ErrMark {
-    pub err_ms: f64,
-    pub judgment: Judgment,
-    pub at: Instant,
 }
 
 #[derive(Clone, Copy)]
@@ -224,81 +215,6 @@ pub fn draw_big_text_scaled(
     }
 }
 
-pub fn draw_error_meter(
-    canvas: &mut PixelCanvas,
-    marks: &VecDeque<ErrMark>,
-    now: Instant,
-    origin_col: i32,
-    play_cells: i32,
-) {
-    let cols = canvas.cols();
-    let px_h = canvas.px_h();
-    let margin = cols - (origin_col + play_cells);
-    if margin < 1 {
-        return;
-    }
-    let bar_cx = origin_col + play_cells + margin / 2;
-    let wide = margin >= 4;
-    let cy = px_h / 2;
-    let half_h = px_h / 2 - 8;
-    if half_h <= 8 {
-        return;
-    }
-    let px_per_ms = half_h as f64 / f64::from(HIT_WINDOW_MS);
-
-    let bands = [
-        (35.0, Judgment::Perfect),
-        (65.0, Judgment::Great),
-        (95.0, Judgment::Good),
-        (125.0, Judgment::Bad),
-    ];
-    let mut prev_edge = 0.0;
-    for &(edge_ms, j) in &bands {
-        let y_edge = (edge_ms * px_per_ms).round() as i32;
-        let y_prev = (prev_edge * px_per_ms).round() as i32;
-        let c = fade_to_bg(judge_rgb(j), 0.45);
-        canvas.fill_rect(bar_cx, cy - y_edge, bar_cx, cy - y_prev - 1, c);
-        canvas.fill_rect(bar_cx, cy + y_prev + 1, bar_cx, cy + y_edge, c);
-        let w = if wide { 1 } else { 0 };
-        canvas.fill_rect(bar_cx - w, cy - y_edge, bar_cx + w, cy - y_edge, GRAY);
-        canvas.fill_rect(bar_cx - w, cy + y_edge, bar_cx + w, cy + y_edge, GRAY);
-        prev_edge = edge_ms;
-    }
-    let w = if wide { 1 } else { 0 };
-    canvas.fill_rect(bar_cx - w, cy, bar_cx + w, cy, WHITE);
-
-    let mut vis_sum = 0.0;
-    let mut vis_n = 0;
-    for m in marks {
-        let dt = now.duration_since(m.at).as_secs_f64();
-        if !(0.0..ERR_FADE_S).contains(&dt) {
-            continue;
-        }
-        let a = (1.0 - dt / ERR_FADE_S) as f32;
-        let e = m.err_ms.clamp(-f64::from(HIT_WINDOW_MS), f64::from(HIT_WINDOW_MS));
-        let y = cy + (e * px_per_ms).round() as i32;
-        canvas.fill_rect(
-            bar_cx - w,
-            y - 1,
-            bar_cx + w,
-            y,
-            fade_to_bg(judge_rgb(m.judgment), a),
-        );
-        vis_sum += m.err_ms;
-        vis_n += 1;
-    }
-    if wide && vis_n > 0 {
-        let mean = (vis_sum / f64::from(vis_n)).clamp(-f64::from(HIT_WINDOW_MS), f64::from(HIT_WINDOW_MS));
-        let y = cy + (mean * px_per_ms).round() as i32;
-        let dash_col = (bar_cx - 3).max(origin_col + play_cells);
-        canvas.fill_rect(dash_col, y, dash_col, y, WHITE);
-    }
-    if wide {
-        canvas.put_text(bar_cx - 2, (cy - half_h) / 8 - 1, "early", GRAY);
-        canvas.put_text(bar_cx - 2, (cy + half_h) / 8 + 1, "late", GRAY);
-    }
-}
-
 pub struct DrawPlayArgs<'a> {
     pub state: &'a GameState,
     pub time_ms: f64,
@@ -308,7 +224,6 @@ pub struct DrawPlayArgs<'a> {
     pub note_scale: f32,
     pub keys: &'a [char],
     pub flashes: &'a [Option<Flash>],
-    pub err_marks: &'a VecDeque<ErrMark>,
     pub frame_now: Instant,
     pub live: RatingEstimate,
     pub paused: bool,
@@ -325,7 +240,10 @@ pub fn draw_play(canvas: &mut PixelCanvas, args: &DrawPlayArgs<'_>) -> String {
     let px_per_ms = layout.judge_px_y as f64 / args.approach_ms.max(1.0);
     let mut kitty_out = String::new();
 
-    // Hit flashes
+    // Hit flashes: full-lane gradient from mid playfield → judge line, fade in/out.
+    let flash_y0 = layout.judge_px_y / 2;
+    let flash_y1 = layout.judge_px_y;
+    let flash_span = (flash_y1 - flash_y0).max(1) as f32;
     for c in 0..key_count {
         let Some(flash) = args.flashes.get(c).and_then(|f| *f) else {
             continue;
@@ -334,16 +252,22 @@ pub fn draw_play(canvas: &mut PixelCanvas, args: &DrawPlayArgs<'_>) -> String {
         if !(0.0..FLASH_DUR_S).contains(&dt) {
             continue;
         }
-        let a = (1.0 - dt / FLASH_DUR_S) as f32;
-        let col = fade_to_bg(judge_rgb(flash.judgment), a);
+        // Triangle envelope: 0 → 1 → 0 over FLASH_DUR_S.
+        let env = (1.0 - (2.0 * dt / FLASH_DUR_S - 1.0).abs()) as f32;
+        if env <= 0.0 {
+            continue;
+        }
+        let base = judge_rgb(flash.judgment);
         let cx0 = layout.origin_col + c as i32 * layout.lane_cells;
-        canvas.fill_rect(
-            cx0,
-            layout.judge_px_y - 10,
-            cx0 + layout.lane_cells - 1,
-            layout.judge_px_y - 2,
-            col,
-        );
+        let cx1 = cx0 + layout.lane_cells - 1;
+        for y in flash_y0..=flash_y1 {
+            let spatial = (y - flash_y0) as f32 / flash_span;
+            let a = spatial * env;
+            if a <= 0.001 {
+                continue;
+            }
+            canvas.fill_rect(cx0, y, cx1, y, fade_to_bg(base, a));
+        }
     }
 
     // Judge line
@@ -356,12 +280,14 @@ pub fn draw_play(canvas: &mut PixelCanvas, args: &DrawPlayArgs<'_>) -> String {
     );
 
     // Big combo under notes
+    let combo_cx = layout.origin_col + layout.play_cells / 2;
+    let combo_cy_px = layout.judge_px_y / 2;
     if args.state.stats.combo > 0 {
         draw_big_text(
             canvas,
             &args.state.stats.combo.to_string(),
-            layout.origin_col + layout.play_cells / 2,
-            layout.judge_px_y / 2,
+            combo_cx,
+            combo_cy_px,
             COMBO_DIM,
         );
     }
@@ -478,11 +404,18 @@ pub fn draw_play(canvas: &mut PixelCanvas, args: &DrawPlayArgs<'_>) -> String {
         GRAY,
     );
 
+    // Judgment label sits just below the big combo digits.
     if let Some(j) = args.state.last_judgment {
         let jt = j.label();
+        let combo_bottom_row = (combo_cy_px + (5 * COMBO_NY) / 2) / 8;
+        let judgment_row = if args.state.stats.combo > 0 {
+            combo_bottom_row + 1
+        } else {
+            combo_cy_px / 8 + 1
+        };
         canvas.put_text(
-            layout.origin_col + layout.play_cells / 2 - jt.len() as i32 / 2,
-            layout.judge_row - 2,
+            combo_cx - jt.len() as i32 / 2,
+            judgment_row,
             jt,
             judge_rgb(j),
         );
@@ -501,14 +434,6 @@ pub fn draw_play(canvas: &mut PixelCanvas, args: &DrawPlayArgs<'_>) -> String {
             GRAY,
         );
     }
-
-    draw_error_meter(
-        canvas,
-        args.err_marks,
-        args.frame_now,
-        layout.origin_col,
-        layout.play_cells,
-    );
 
     if args.paused {
         let cx = cols / 2;
