@@ -1,28 +1,44 @@
-//! Interactive play session loop — targets ~120Hz input, ~60Hz draw.
+//! Interactive play session — PixelCanvas play scene.
 
+use std::collections::VecDeque;
+use std::io::{stdout, Write};
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crossterm::event::{self, Event, KeyCode, KeyEventKind};
-use ratatui::layout::{Constraint, Direction, Layout};
-use ratatui::text::Span;
-use ratatui::widgets::Paragraph;
+use crossterm::terminal::{size, Clear, ClearType};
+use crossterm::{cursor, execute, queue};
 use ratatui::DefaultTerminal;
 
+use crate::audio::hitsound::HitSound;
 use crate::audio::{AudioPlayer, Clock};
 use crate::beatmap::{parse_osu_file, Beatmap};
-use crate::config::Config;
+use crate::config::{Config, NoteShape};
+use crate::game::rating::{estimate_from_counts, quaver_difficulty, RatingEstimate};
 use crate::game::{GameState, ScoreStats};
+use crate::render::kitty_image;
+use crate::render::PixelCanvas;
 use crate::scores::{map_key_for, ScoreBook};
 use crate::theme::Theme;
-use crate::ui::hud::{render_hud, render_progress};
 use crate::ui::keys::{column_for_key, default_keys_for_config};
-use crate::ui::playfield::render_playfield;
-use crate::ui::result::run_result;
+use crate::ui::play_scene::{
+    self, draw_play, draw_result, DrawPlayArgs, ErrMark, Flash, ResultData, BASE_APPROACH_MS,
+    MAX_ERR_MARKS,
+};
+
+const SKIP_LEAD_MS: f64 = 2000.0;
+const MIN_INTRO_MS: f64 = 3000.0;
+const LIVE_INTERVAL: Duration = Duration::from_millis(250);
 
 pub struct PlayOptions {
     pub offset_ms: i32,
     pub keys_4k: [char; 4],
+    pub scroll_speed: f32,
+    pub note_shape: NoteShape,
+    pub note_scale: f32,
+    pub effect_volume: f32,
+    pub music_volume: f32,
 }
 
 impl PlayOptions {
@@ -30,21 +46,123 @@ impl PlayOptions {
         Self {
             offset_ms: config.offset_ms,
             keys_4k: config.keys_4k,
+            scroll_speed: config.scroll_speed,
+            note_shape: config.note_shape,
+            note_scale: config.note_scale,
+            effect_volume: config.effect_volume,
+            music_volume: config.music_volume,
         }
     }
+}
+
+fn key_chars(keys: &[KeyCode]) -> Vec<char> {
+    keys.iter()
+        .map(|k| match k {
+            KeyCode::Char(c) => *c,
+            KeyCode::Enter => '\n',
+            _ => '?',
+        })
+        .collect()
+}
+
+fn flush_canvas(canvas: &mut PixelCanvas, extra: &str) -> std::io::Result<()> {
+    let mut out = String::new();
+    canvas.flush(&mut out);
+    out.push_str(extra);
+    let mut stdout = stdout();
+    stdout.write_all(out.as_bytes())?;
+    stdout.flush()?;
+    Ok(())
+}
+
+enum PauseAction {
+    None,
+    Resume,
+    Retry,
+    Quit,
 }
 
 pub fn run_play(
     terminal: &mut DefaultTerminal,
     beatmap: &Beatmap,
     audio_path: &Path,
-    theme: &Theme,
+    _theme: &Theme,
     opts: PlayOptions,
 ) -> anyhow::Result<(ScoreStats, bool, String)> {
-    // Audio delay = beatmap lead-in; clock also waits for OS buffer latency so
-    // chart time 0 lines up with the first *heard* sample, not the queued one.
-    let lead_in = beatmap.effective_lead_in_ms();
+    let map_dir = beatmap.path.as_ref().and_then(|p| p.parent());
+    let title = beatmap.display_name();
+
+    // Leave ratatui buffer; take over raw stdout for PixelCanvas.
+    {
+        let mut out = stdout();
+        queue!(out, Clear(ClearType::All), cursor::Hide)?;
+        out.flush()?;
+    }
+
+    let result = play_loop(beatmap, audio_path, map_dir, &title, opts);
+
+    // Restore a clean screen for ratatui callers.
+    {
+        let mut out = stdout();
+        out.write_all(kitty_image::delete_all().as_bytes())?;
+        execute!(out, Clear(ClearType::All), cursor::Show)?;
+    }
+    let _ = terminal.clear();
+
+    result
+}
+
+fn play_loop(
+    beatmap: &Beatmap,
+    audio_path: &Path,
+    map_dir: Option<&Path>,
+    title: &str,
+    opts: PlayOptions,
+) -> anyhow::Result<(ScoreStats, bool, String)> {
+    let mut scroll_speed = opts.scroll_speed.clamp(0.5, 4.0);
+    let initial_scroll = scroll_speed;
+
+    loop {
+        let outcome = play_once(beatmap, audio_path, map_dir, title, &opts, &mut scroll_speed)?;
+        match outcome {
+            PlayOutcome::Finished(stats) => {
+                if (scroll_speed - initial_scroll).abs() > 1e-3 {
+                    let mut cfg = Config::load();
+                    cfg.scroll_speed = scroll_speed;
+                    let _ = cfg.save();
+                }
+                return Ok((stats, true, title.to_string()));
+            }
+            PlayOutcome::Quit => {
+                if (scroll_speed - initial_scroll).abs() > 1e-3 {
+                    let mut cfg = Config::load();
+                    cfg.scroll_speed = scroll_speed;
+                    let _ = cfg.save();
+                }
+                return Ok((ScoreStats::default(), false, title.to_string()));
+            }
+            PlayOutcome::Retry => continue,
+        }
+    }
+}
+
+enum PlayOutcome {
+    Finished(ScoreStats),
+    Quit,
+    Retry,
+}
+
+fn play_once(
+    beatmap: &Beatmap,
+    audio_path: &Path,
+    map_dir: Option<&Path>,
+    title: &str,
+    opts: &PlayOptions,
+    scroll_speed: &mut f32,
+) -> anyhow::Result<PlayOutcome> {
+    let lead_in = beatmap.effective_lead_in_ms().max(2000);
     let audio = AudioPlayer::open(audio_path, lead_in)?;
+    audio.set_volume(opts.music_volume);
     let clock_lead = lead_in + audio.output_latency_ms;
     let mut clock = Clock::new(opts.offset_ms, clock_lead);
     let mut state = GameState::new(beatmap);
@@ -53,87 +171,417 @@ pub fn run_play(
         ..Config::default()
     };
     let keys = default_keys_for_config(beatmap.key_count, &cfg);
+    let key_labels = key_chars(&keys);
 
+    let hitsound = HitSound::open(map_dir, opts.effect_volume).ok();
+
+    let note_inputs: Vec<(i32, Option<i32>, u8)> = beatmap
+        .notes
+        .iter()
+        .map(|n| (n.time_ms, n.end_ms, n.column))
+        .collect();
+    let full_diff = quaver_difficulty(&note_inputs, beatmap.key_count, 1.0);
+
+    let live = Arc::new(Mutex::new(RatingEstimate {
+        quaver_diff: full_diff,
+        quaver_acc: 0.0,
+        quaver_rating: 0.0,
+        osu_star: full_diff / 4.4,
+        osu_pp: 0.0,
+    }));
+    let mut last_live = Instant::now() - LIVE_INTERVAL;
+    let live_busy = Arc::new(Mutex::new(false));
+
+    // Background image
+    let mut bg_place = String::new();
+    let mut bg_w = 0u32;
+    let mut bg_h = 0u32;
+    if let Some(dir) = map_dir {
+        if let Some(name) = &beatmap.background_filename {
+            let path = dir.join(name);
+            if let Some((tx, w, h)) = kitty_image::transmit_background(&path, BG_DIM_CONST) {
+                let mut out = stdout();
+                out.write_all(tx.as_bytes())?;
+                out.flush()?;
+                bg_w = w;
+                bg_h = h;
+            }
+        }
+    }
+    const BG_DIM_CONST: f64 = play_scene::BG_DIM;
+
+    // Round kitty circles
+    if opts.note_shape == NoteShape::RoundKitty {
+        let kc = beatmap.key_count;
+        let tx = kitty_image::transmit_lane_circles(kc, |c| {
+            play_scene::lane_color(c as usize, kc as usize)
+        });
+        let mut out = stdout();
+        out.write_all(tx.as_bytes())?;
+        out.flush()?;
+    }
+
+    let (cols, rows) = size()?;
+    let mut canvas = PixelCanvas::new(cols as i32, rows as i32);
+    let mut flashes: Vec<Option<Flash>> = vec![None; beatmap.key_count as usize];
+    let mut err_marks: VecDeque<ErrMark> = VecDeque::new();
+
+    let mut paused = false;
+    let mut pause_sel = 0usize;
     clock.start();
+    // Start audio immediately (with lead-in silence in the stream).
     audio.play();
 
-    let title = beatmap.display_name();
-    let mut quit = false;
-    let mut last_draw = Instant::now() - Duration::from_millis(50);
-    const DRAW_INTERVAL: Duration = Duration::from_millis(16); // ~60fps
+    let frame_period = Duration::from_micros(2000); // ~500fps target
+    let mut last_size = (cols, rows);
 
     loop {
-        let time_ms = clock.time_ms();
-        let _ = state.update(time_ms);
+        let frame_start = Instant::now();
+        let (c, r) = size()?;
+        if (c, r) != last_size {
+            canvas.resize(c as i32, r as i32);
+            canvas.force_redraw();
+            last_size = (c, r);
+        }
 
-        // Drain input every loop for low latency.
+        let time_ms = clock.time_ms() as f64;
+        let chart_time = time_ms - f64::from(opts.offset_ms);
+
+        if !paused {
+            let events = state.update(time_ms.round() as i32);
+            let mut hit = false;
+            for ev in &events {
+                if ev.is_hit {
+                    hit = true;
+                    let col = ev.column as usize;
+                    if col < flashes.len() {
+                        flashes[col] = Some(Flash {
+                            at: frame_start,
+                            judgment: ev.judgment,
+                        });
+                    }
+                    if ev.err_ms != 0.0 || matches!(ev.judgment, crate::game::Judgment::Perfect) {
+                        err_marks.push_back(ErrMark {
+                            err_ms: ev.err_ms,
+                            judgment: ev.judgment,
+                            at: frame_start,
+                        });
+                        while err_marks.len() > MAX_ERR_MARKS {
+                            err_marks.pop_front();
+                        }
+                    }
+                }
+            }
+            if hit {
+                if let Some(hs) = &hitsound {
+                    hs.play();
+                }
+            }
+        }
+
+        // Live rating every 250ms
+        if !paused && last_live.elapsed() >= LIVE_INTERVAL {
+            let busy = live_busy.clone();
+            let can = {
+                let mut b = busy.lock().unwrap();
+                if *b {
+                    false
+                } else {
+                    *b = true;
+                    true
+                }
+            };
+            if can {
+                last_live = Instant::now();
+                let live_out = live.clone();
+                let counts = state.stats.counts();
+                let key_count = beatmap.key_count;
+                let t = time_ms;
+                let notes = note_inputs.clone();
+                std::thread::spawn(move || {
+                    let prefix: Vec<_> = notes
+                        .into_iter()
+                        .filter(|(start, _, _)| f64::from(*start) <= t)
+                        .collect();
+                    let diff = quaver_difficulty(&prefix, key_count, 1.0);
+                    let est = estimate_from_counts(
+                        diff, counts[0], counts[1], counts[2], counts[3], counts[4],
+                    );
+                    if let Ok(mut g) = live_out.lock() {
+                        *g = est;
+                    }
+                    *busy.lock().unwrap() = false;
+                });
+            }
+        }
+
+        let mut pause_action = PauseAction::None;
+        let mut retry = false;
+        let mut quit = false;
+
         while event::poll(Duration::from_millis(0))? {
             let Event::Key(key) = event::read()? else {
                 continue;
             };
-            if key.code == KeyCode::Esc && key.kind == KeyEventKind::Press {
-                quit = true;
-                break;
+
+            // Scroll speed (playing or paused)
+            if key.kind == KeyEventKind::Press {
+                match key.code {
+                    KeyCode::Char('3') | KeyCode::F(3) => {
+                        *scroll_speed = (*scroll_speed - 0.1).clamp(0.5, 4.0);
+                    }
+                    KeyCode::Char('4') | KeyCode::F(4) => {
+                        *scroll_speed = (*scroll_speed + 0.1).clamp(0.5, 4.0);
+                    }
+                    KeyCode::Char('`') | KeyCode::Char('~') => {
+                        retry = true;
+                    }
+                    _ => {}
+                }
             }
+
+            if paused {
+                if key.kind != KeyEventKind::Press {
+                    continue;
+                }
+                match key.code {
+                    KeyCode::Esc => pause_action = PauseAction::Resume,
+                    KeyCode::Up | KeyCode::Char('k') => {
+                        pause_sel = (pause_sel + 2) % 3;
+                    }
+                    KeyCode::Down | KeyCode::Char('j') => {
+                        pause_sel = (pause_sel + 1) % 3;
+                    }
+                    KeyCode::Enter | KeyCode::Char(' ') => {
+                        pause_action = match pause_sel {
+                            0 => PauseAction::Resume,
+                            1 => PauseAction::Retry,
+                            _ => PauseAction::Quit,
+                        };
+                    }
+                    _ => {}
+                }
+                continue;
+            }
+
+            if key.code == KeyCode::Esc && key.kind == KeyEventKind::Press {
+                paused = true;
+                pause_sel = 0;
+                clock.pause();
+                audio.pause();
+                continue;
+            }
+
+            // Skip intro (Space takes priority over lane hit while eligible).
+            if key.code == KeyCode::Char(' ') && key.kind == KeyEventKind::Press {
+                let fn_ms = state.first_note_ms;
+                if fn_ms as f64 > MIN_INTRO_MS && chart_time < f64::from(fn_ms) - SKIP_LEAD_MS {
+                    let target = f64::from(fn_ms) - SKIP_LEAD_MS;
+                    clock.seek(target as i32);
+                    let _ = audio.seek_chart_ms(target as i32, audio.output_latency_ms);
+                    continue;
+                }
+            }
+
             if let Some(col) = column_for_key(&keys, key.code) {
                 let t = clock.time_ms();
                 match key.kind {
                     KeyEventKind::Press => {
-                        let _ = state.key_down(col, t);
+                        if let Some(ev) = state.key_down(col, t) {
+                            if ev.is_hit {
+                                flashes[col as usize] = Some(Flash {
+                                    at: Instant::now(),
+                                    judgment: ev.judgment,
+                                });
+                                err_marks.push_back(ErrMark {
+                                    err_ms: ev.err_ms,
+                                    judgment: ev.judgment,
+                                    at: Instant::now(),
+                                });
+                                while err_marks.len() > MAX_ERR_MARKS {
+                                    err_marks.pop_front();
+                                }
+                                if let Some(hs) = &hitsound {
+                                    hs.play();
+                                }
+                            } else if matches!(ev.judgment, crate::game::Judgment::Miss) {
+                                // Miss from press: no flash/hitsound
+                            }
+                        }
                     }
                     KeyEventKind::Release => {
-                        let _ = state.key_up(col, t);
+                        if let Some(ev) = state.key_up(col, t) {
+                            if ev.is_hit {
+                                flashes[col as usize] = Some(Flash {
+                                    at: Instant::now(),
+                                    judgment: ev.judgment,
+                                });
+                                err_marks.push_back(ErrMark {
+                                    err_ms: ev.err_ms,
+                                    judgment: ev.judgment,
+                                    at: Instant::now(),
+                                });
+                                while err_marks.len() > MAX_ERR_MARKS {
+                                    err_marks.pop_front();
+                                }
+                                if let Some(hs) = &hitsound {
+                                    hs.play();
+                                }
+                            }
+                        }
                     }
                     _ => {}
                 }
             }
         }
 
-        if quit {
-            break;
+        match pause_action {
+            PauseAction::Resume => {
+                paused = false;
+                clock.resume();
+                audio.resume();
+            }
+            PauseAction::Retry => retry = true,
+            PauseAction::Quit => quit = true,
+            PauseAction::None => {}
         }
+
+        if retry {
+            audio.stop();
+            let mut out = stdout();
+            let _ = out.write_all(kitty_image::delete_all().as_bytes());
+            let _ = out.flush();
+            return Ok(PlayOutcome::Retry);
+        }
+        if quit {
+            audio.stop();
+            let mut out = stdout();
+            let _ = out.write_all(kitty_image::delete_all().as_bytes());
+            let _ = out.flush();
+            return Ok(PlayOutcome::Quit);
+        }
+
         if state.finished {
             break;
         }
-        if time_ms >= 0 && audio.is_empty() && state.remaining_notes() == 0 {
+        if time_ms >= 0.0 && audio.is_empty() && state.remaining_notes() == 0 {
             break;
         }
 
-        let since = last_draw.elapsed();
-        if since >= DRAW_INTERVAL {
-            let time_ms = clock.time_ms();
-            let countdown = beatmap.countdown_label(time_ms);
-            terminal.draw(|frame| {
-                let chunks = Layout::default()
-                    .direction(Direction::Vertical)
-                    .constraints([
-                        Constraint::Length(1),
-                        Constraint::Min(10),
-                        Constraint::Length(theme.component.hud_height),
-                        Constraint::Length(1),
-                    ])
-                    .split(frame.area());
+        // Draw
+        canvas.clear();
+        let approach = BASE_APPROACH_MS / f64::from(*scroll_speed);
+        let show_skip = {
+            let fn_ms = state.first_note_ms;
+            fn_ms as f64 > MIN_INTRO_MS && chart_time < f64::from(fn_ms) - SKIP_LEAD_MS
+        };
+        let live_est = live.lock().unwrap().clone();
+        let kitty_notes = draw_play(
+            &mut canvas,
+            &DrawPlayArgs {
+                state: &state,
+                time_ms,
+                approach_ms: approach,
+                scroll_speed: *scroll_speed,
+                note_shape: opts.note_shape,
+                note_scale: opts.note_scale,
+                keys: &key_labels,
+                flashes: &flashes,
+                err_marks: &err_marks,
+                frame_now: frame_start,
+                live: live_est,
+                paused,
+                pause_sel,
+                show_skip,
+            },
+        );
 
-                frame.render_widget(
-                    Paragraph::new(Span::styled(title.as_str(), theme.component.select.muted)),
-                    chunks[0],
-                );
-                render_playfield(frame, chunks[1], &state, theme, time_ms, countdown);
-                render_hud(frame, chunks[2], &state, theme, time_ms);
-                render_progress(frame, chunks[3], &state, theme, time_ms);
-            })?;
-            last_draw = Instant::now();
-        } else {
-            // Sleep just until the next frame instead of a fixed 1ms spin.
-            let wait = (DRAW_INTERVAL - since).min(Duration::from_millis(2));
-            std::thread::sleep(wait);
+        // Refresh BG placement for current layout
+        let layout = play_scene::PlayLayout::compute(
+            canvas.cols(),
+            canvas.rows(),
+            beatmap.key_count as usize,
+        );
+        if bg_w > 0 {
+            bg_place = kitty_image::place_background_sides(
+                canvas.cols(),
+                canvas.rows(),
+                layout.origin_col,
+                layout.play_cells,
+                bg_w,
+                bg_h,
+            );
+        }
+
+        let mut extra = String::new();
+        if opts.note_shape == NoteShape::RoundKitty {
+            extra.push_str(kitty_image::clear_placements());
+            if bg_w > 0 {
+                // Re-place BG after clear
+                extra.push_str(&bg_place);
+            }
+            extra.push_str(&kitty_notes);
+        } else if bg_w > 0 {
+            extra.push_str(&bg_place);
+        }
+        flush_canvas(&mut canvas, &extra)?;
+
+        let elapsed = frame_start.elapsed();
+        if elapsed < frame_period {
+            std::thread::sleep(frame_period - elapsed);
         }
     }
 
     audio.stop();
     let stats = state.stats.clone();
-    let completed = !quit;
-    Ok((stats, completed, title))
+
+    // Result screen on same canvas
+    let final_rating = estimate_from_counts(
+        full_diff,
+        stats.perfect,
+        stats.great,
+        stats.good,
+        stats.bad,
+        stats.miss,
+    );
+    loop {
+        let (c, r) = size()?;
+        if canvas.cols() != c as i32 || canvas.rows() != r as i32 {
+            canvas.resize(c as i32, r as i32);
+        }
+        canvas.clear();
+        canvas.force_redraw();
+        draw_result(
+            &mut canvas,
+            &ResultData {
+                title,
+                stats: &stats,
+                rating: final_rating,
+                offset_ms: opts.offset_ms,
+                footer: None,
+                footer_highlight: false,
+            },
+        );
+        {
+            let mut out = stdout();
+            let _ = out.write_all(kitty_image::delete_all().as_bytes());
+            let _ = out.flush();
+        }
+        flush_canvas(&mut canvas, "")?;
+
+        if event::poll(Duration::from_millis(50))? {
+            let Event::Key(key) = event::read()? else {
+                continue;
+            };
+            if key.kind == KeyEventKind::Press
+                && matches!(key.code, KeyCode::Enter | KeyCode::Esc)
+            {
+                break;
+            }
+        }
+    }
+
+    Ok(PlayOutcome::Finished(stats))
 }
 
 pub fn load_and_play(
@@ -145,10 +593,9 @@ pub fn load_and_play(
     scores: &mut ScoreBook,
 ) -> anyhow::Result<ScoreStats> {
     let beatmap = parse_osu_file(osu_path)?;
-    let (stats, completed, title) = run_play(terminal, &beatmap, audio_path, theme, opts)?;
+    let (stats, completed, _title) = run_play(terminal, &beatmap, audio_path, theme, opts)?;
     if completed {
         scores.record_completion(&map_key_for(osu_path), &stats);
-        run_result(terminal, &title, &stats, theme)?;
     }
     Ok(stats)
 }
