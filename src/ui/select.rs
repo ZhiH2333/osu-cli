@@ -365,10 +365,9 @@ fn render_right_panel(
 
 fn grade_style(theme: &Theme, grade: &str) -> Style {
     match grade {
-        "SS" | "S" => theme.component.hud.judge_max,
-        "A" => theme.component.hud.judge_300,
-        "B" => theme.component.hud.judge_200,
-        "C" => theme.component.hud.judge_50,
+        "SS" | "S" => theme.component.hud.accent,
+        "A" => theme.component.hud.judge_great,
+        "B" | "C" => theme.component.hud.judge_perfect,
         _ => theme.component.hud.judge_miss,
     }
 }

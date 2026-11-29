@@ -31,6 +31,7 @@ pub fn run_result(
             frame.render_widget(header, chunks[0]);
 
             let grade = grade_for(stats);
+            let mean = stats.mean_error_ms();
             let body = Paragraph::new(vec![
                 Line::from(Span::styled(
                     format!("Grade     {grade}"),
@@ -50,13 +51,31 @@ pub fn run_result(
                 )),
                 Line::from(""),
                 Line::from(vec![
-                    Span::styled(format!("MAX {}  ", stats.max), theme.component.hud.judge_max),
-                    Span::styled(format!("300 {}  ", stats.n300), theme.component.hud.judge_300),
-                    Span::styled(format!("200 {}  ", stats.n200), theme.component.hud.judge_200),
-                    Span::styled(format!("100 {}  ", stats.n100), theme.component.hud.judge_100),
-                    Span::styled(format!("50 {}  ", stats.n50), theme.component.hud.judge_50),
-                    Span::styled(format!("MISS {}", stats.miss), theme.component.hud.judge_miss),
+                    Span::styled(
+                        format!("PERFECT {}  ", stats.perfect),
+                        theme.component.hud.judge_perfect,
+                    ),
+                    Span::styled(
+                        format!("GREAT {}  ", stats.great),
+                        theme.component.hud.judge_great,
+                    ),
+                    Span::styled(
+                        format!("GOOD {}  ", stats.good),
+                        theme.component.hud.judge_good,
+                    ),
+                    Span::styled(
+                        format!("BAD {}  ", stats.bad),
+                        theme.component.hud.judge_bad,
+                    ),
+                    Span::styled(
+                        format!("MISS {}", stats.miss),
+                        theme.component.hud.judge_miss,
+                    ),
                 ]),
+                Line::from(Span::styled(
+                    format!("mean {mean:+.1}ms"),
+                    theme.component.hud.muted,
+                )),
                 Line::from(""),
                 Line::from(Span::styled(
                     "Press Enter / Esc to continue",

@@ -7,8 +7,11 @@ use ratatui::widgets::Widget;
 use ratatui::Frame;
 
 use crate::beatmap::Note;
-use crate::game::GameState;
+use crate::game::{GameState, Judgment};
 use crate::theme::Theme;
+
+/// Dim combo color (reads as translucent over the playfield).
+const COMBO_DIM: Color = Color::Rgb(70, 70, 80);
 
 /// Time for a note to fall from top to receptor. Lower = faster scroll.
 pub const APPROACH_MS: i32 = 550;
@@ -65,6 +68,10 @@ impl Widget for PlayfieldWidget<'_> {
 
         fill_rect(buf, area.x, area.y, area.width, height, bg);
 
+        let play_left = start_x;
+        let play_right = start_x + total_w;
+        let mid_y = area.y + judge_row / 2;
+
         let notes = self.state.visible_notes(self.time_ms, APPROACH_MS);
         let key_count = self.state.key_count;
 
@@ -73,7 +80,7 @@ impl Widget for PlayfieldWidget<'_> {
             let lane_color = self.theme.component.lane_color(c as u8, key_count);
             let key_down = self.state.keys_down.get(c).copied().unwrap_or(false);
 
-            for note in notes.iter().filter(|n| n.column as usize == c) {
+            for (note, _holding) in notes.iter().filter(|(n, _)| n.column as usize == c) {
                 draw_note(
                     buf,
                     note,
@@ -117,6 +124,33 @@ impl Widget for PlayfieldWidget<'_> {
             paint_row(buf, x0, area.y + receptor_row, col_w, glyph, style);
         }
 
+        // Center overlay: dim combo + judgment (preserve cell bg ≈ translucent).
+        if self.countdown.is_none() {
+            if self.state.stats.combo > 0 {
+                paint_centered_ghost(
+                    buf,
+                    play_left,
+                    play_right,
+                    mid_y.saturating_sub(1),
+                    &self.state.stats.combo.to_string(),
+                    COMBO_DIM,
+                    true,
+                );
+            }
+            if let Some(j) = self.state.last_judgment {
+                let color = judgment_color(self.theme, j);
+                paint_centered_ghost(
+                    buf,
+                    play_left,
+                    play_right,
+                    mid_y.saturating_add(1).min(area.y + judge_row.saturating_sub(1)),
+                    j.label(),
+                    color,
+                    true,
+                );
+            }
+        }
+
         if let Some(label) = self.countdown {
             let mid_y = area.y + height / 2;
             let start = area.x + area.width.saturating_sub(label.len() as u16) / 2;
@@ -132,6 +166,52 @@ impl Widget for PlayfieldWidget<'_> {
                     cell.set_style(style);
                 }
             }
+        }
+    }
+}
+
+fn judgment_color(theme: &Theme, j: Judgment) -> Color {
+    let c = &theme.semantic.colors;
+    match j {
+        Judgment::Perfect => c.judge_perfect,
+        Judgment::Great => c.judge_great,
+        Judgment::Good => c.judge_good,
+        Judgment::Bad => c.judge_bad,
+        Judgment::Miss => c.judge_miss,
+    }
+}
+
+/// Center text in [left, right); preserve existing cell bg for a translucent look.
+fn paint_centered_ghost(
+    buf: &mut Buffer,
+    left: u16,
+    right: u16,
+    y: u16,
+    text: &str,
+    fg: Color,
+    bold: bool,
+) {
+    let width = right.saturating_sub(left);
+    let chars: Vec<char> = text.chars().collect();
+    if width == 0 || chars.is_empty() {
+        return;
+    }
+    let start = left + width.saturating_sub(chars.len() as u16) / 2;
+    for (i, ch) in chars.into_iter().enumerate() {
+        let x = start + i as u16;
+        if x >= right {
+            break;
+        }
+        let mut tmp = [0u8; 4];
+        let sym = ch.encode_utf8(&mut tmp);
+        if let Some(cell) = buf.cell_mut((x, y)) {
+            let bg = cell.bg;
+            let mut style = Style::default().fg(fg).bg(bg);
+            if bold {
+                style = style.add_modifier(Modifier::BOLD);
+            }
+            cell.set_symbol(sym);
+            cell.set_style(style);
         }
     }
 }
