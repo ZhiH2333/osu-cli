@@ -66,23 +66,57 @@ fn grade_rgb(g: &str) -> Rgb {
     }
 }
 
-#[derive(Clone, Copy)]
-pub struct Flash {
-    pub at: Instant,
-    /// Judgment color, or [`WHITE`] for empty key presses.
-    pub color: Rgb,
+/// Per-lane colors sharing one fade clock so every lit lane dims together.
+pub struct FlashBoard {
+    /// Shared fade-out start; reset whenever any lane flashes.
+    started: Option<Instant>,
+    colors: Vec<Option<Rgb>>,
 }
 
-impl Flash {
-    pub fn judgment(at: Instant, j: Judgment) -> Self {
+impl FlashBoard {
+    pub fn new(key_count: usize) -> Self {
         Self {
-            at,
-            color: judge_rgb(j),
+            started: None,
+            colors: vec![None; key_count],
         }
     }
 
-    pub fn empty(at: Instant) -> Self {
-        Self { at, color: WHITE }
+    pub fn trigger_judgment(&mut self, column: usize, j: Judgment, now: Instant) {
+        self.trigger(column, judge_rgb(j), now);
+    }
+
+    pub fn trigger_empty(&mut self, column: usize, now: Instant) {
+        self.trigger(column, WHITE, now);
+    }
+
+    fn trigger(&mut self, column: usize, color: Rgb, now: Instant) {
+        if column >= self.colors.len() {
+            return;
+        }
+        self.colors[column] = Some(color);
+        // Restart shared fade so all currently lit lanes fade out together.
+        self.started = Some(now);
+    }
+
+    /// Clear lanes whose shared fade has finished.
+    pub fn tick(&mut self, now: Instant) {
+        let Some(started) = self.started else {
+            return;
+        };
+        if now.duration_since(started).as_secs_f64() >= FLASH_DUR_S {
+            self.started = None;
+            for c in &mut self.colors {
+                *c = None;
+            }
+        }
+    }
+
+    pub fn started(&self) -> Option<Instant> {
+        self.started
+    }
+
+    pub fn color(&self, column: usize) -> Option<Rgb> {
+        self.colors.get(column).copied().flatten()
     }
 }
 
@@ -243,7 +277,7 @@ pub struct DrawPlayArgs<'a> {
     pub note_shape: NoteShape,
     pub note_scale: f32,
     pub keys: &'a [char],
-    pub flashes: &'a [Option<Flash>],
+    pub flashes: &'a FlashBoard,
     pub frame_now: Instant,
     pub live: RatingEstimate,
     pub paused: bool,
@@ -260,35 +294,31 @@ pub fn draw_play(canvas: &mut PixelCanvas, args: &DrawPlayArgs<'_>) -> String {
     let px_per_ms = layout.judge_px_y as f64 / args.approach_ms.max(1.0);
     let mut kitty_out = String::new();
 
-    // Hit flashes: short column above judge line, bottom-bright → top-transparent, fade-out only.
+    // Hit flashes: short column above judge line; all lanes share one fade clock.
     let flash_h = ((layout.judge_px_y as f32) * FLASH_HEIGHT_FRAC).round() as i32;
     let flash_y0 = (layout.judge_px_y - flash_h).max(0);
     let flash_y1 = layout.judge_px_y;
     let flash_span = (flash_y1 - flash_y0).max(1) as f32;
-    for c in 0..key_count {
-        let Some(flash) = args.flashes.get(c).and_then(|f| *f) else {
-            continue;
-        };
-        let dt = args.frame_now.duration_since(flash.at).as_secs_f64();
-        if !(0.0..FLASH_DUR_S).contains(&dt) {
-            continue;
-        }
-        // Linear fade-out only — full intensity at hit, no upward “pop”.
-        let env = (1.0 - dt / FLASH_DUR_S) as f32;
-        if env <= 0.0 {
-            continue;
-        }
-        let cx0 = layout.origin_col + c as i32 * layout.lane_cells;
-        let cx1 = cx0 + layout.lane_cells - 1;
-        for y in flash_y0..=flash_y1 {
-            let t = (y - flash_y0) as f32 / flash_span;
-            // Power curve: dimmer near the top, stronger at the bottom.
-            let spatial = t.powf(FLASH_GRADIENT_POWER);
-            let a = spatial * env * FLASH_INTENSITY;
-            if a <= 0.001 {
-                continue;
+    if let Some(started) = args.flashes.started() {
+        let dt = args.frame_now.duration_since(started).as_secs_f64();
+        if (0.0..FLASH_DUR_S).contains(&dt) {
+            // Linear fade-out shared by every lit lane.
+            let env = (1.0 - dt / FLASH_DUR_S) as f32;
+            if env > 0.0 {
+                for c in 0..key_count {
+                    let Some(color) = args.flashes.color(c) else {
+                        continue;
+                    };
+                    let cx0 = layout.origin_col + c as i32 * layout.lane_cells;
+                    let cx1 = cx0 + layout.lane_cells - 1;
+                    for y in flash_y0..=flash_y1 {
+                        let t = (y - flash_y0) as f32 / flash_span;
+                        let spatial = t.powf(FLASH_GRADIENT_POWER);
+                        let a = spatial * env * FLASH_INTENSITY;
+                        canvas.fill_rect(cx0, y, cx1, y, fade_to_bg(color, a));
+                    }
+                }
             }
-            canvas.fill_rect(cx0, y, cx1, y, fade_to_bg(flash.color, a));
         }
     }
 

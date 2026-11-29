@@ -22,7 +22,7 @@ use crate::scores::{map_key_for, ScoreBook};
 use crate::theme::Theme;
 use crate::ui::keys::{column_for_key, default_keys_for_config};
 use crate::ui::play_scene::{
-    self, draw_play, draw_result, DrawPlayArgs, Flash, ResultData, BASE_APPROACH_MS,
+    self, draw_play, draw_result, DrawPlayArgs, FlashBoard, ResultData, BASE_APPROACH_MS,
 };
 
 const SKIP_LEAD_MS: f64 = 2000.0;
@@ -231,7 +231,7 @@ fn play_once(
 
     let (cols, rows) = size()?;
     let mut canvas = PixelCanvas::new(cols as i32, rows as i32);
-    let mut flashes: Vec<Option<Flash>> = vec![None; beatmap.key_count as usize];
+    let mut flashes = FlashBoard::new(beatmap.key_count as usize);
 
     let mut paused = false;
     let mut pause_sel = 0usize;
@@ -260,10 +260,7 @@ fn play_once(
             for ev in &events {
                 if ev.is_hit {
                     hit = true;
-                    let col = ev.column as usize;
-                    if col < flashes.len() {
-                        flashes[col] = Some(Flash::judgment(frame_start, ev.judgment));
-                    }
+                    flashes.trigger_judgment(ev.column as usize, ev.judgment, frame_start);
                 }
             }
             if hit {
@@ -386,13 +383,16 @@ fn play_once(
                             .unwrap_or(true);
                         match state.key_down(col, t) {
                             Some(ev) if ev.is_hit => {
-                                flashes[col as usize] =
-                                    Some(Flash::judgment(Instant::now(), ev.judgment));
+                                flashes.trigger_judgment(
+                                    col as usize,
+                                    ev.judgment,
+                                    Instant::now(),
+                                );
                                 hitsound.play(&audio);
                             }
                             None if was_up => {
                                 // Empty press: white lane flash, no hitsound.
-                                flashes[col as usize] = Some(Flash::empty(Instant::now()));
+                                flashes.trigger_empty(col as usize, Instant::now());
                             }
                             _ => {}
                         }
@@ -400,8 +400,11 @@ fn play_once(
                     KeyEventKind::Release => {
                         if let Some(ev) = state.key_up(col, t) {
                             if ev.is_hit {
-                                flashes[col as usize] =
-                                    Some(Flash::judgment(Instant::now(), ev.judgment));
+                                flashes.trigger_judgment(
+                                    col as usize,
+                                    ev.judgment,
+                                    Instant::now(),
+                                );
                                 hitsound.play(&audio);
                             }
                         }
@@ -443,6 +446,8 @@ fn play_once(
         if time_ms >= 0.0 && audio.is_empty() && state.remaining_notes() == 0 {
             break;
         }
+
+        flashes.tick(frame_start);
 
         // Draw
         canvas.clear();
