@@ -57,13 +57,18 @@ impl Default for ScoreStats {
 }
 
 impl ScoreStats {
-    /// osu!mania hit accuracy: 100% before any judgments, then
-    /// `(300·P + 200·G + 100·Go + 50·B) / (300 · total)`.
+    /// osu!lazer mania accuracy (Score V2): empty = 100%, then
+    /// `(305·P + 300·G + 200·Go + 50·B) / (305 · total) × 100`.
     pub fn accuracy(&self) -> f32 {
-        if self.total_units == 0 {
+        let total = self.perfect + self.great + self.good + self.bad + self.miss;
+        if total == 0 {
             return 100.0;
         }
-        self.points_accum as f32 / (self.total_units as f32 * 300.0) * 100.0
+        let num = 305.0 * self.perfect as f32
+            + 300.0 * self.great as f32
+            + 200.0 * self.good as f32
+            + 50.0 * self.bad as f32;
+        num / (305.0 * total as f32) * 100.0
     }
 
     pub fn mean_error_ms(&self) -> f64 {
@@ -419,6 +424,19 @@ mod tests {
         let mut state = GameState::new(&map);
         assert_eq!(state.key_down(0, 1040).unwrap().judgment, Judgment::Great);
         assert_eq!(state.stats.score, 200);
+        // Lazer: Great = 300 / 305 ≈ 98.36%
+        assert!((state.stats.accuracy() - 300.0 / 305.0 * 100.0).abs() < 0.02);
+    }
+
+    #[test]
+    fn accuracy_starts_at_100() {
+        let map = map_with(vec![Note {
+            column: 0,
+            time_ms: 1000,
+            end_ms: None,
+        }]);
+        let state = GameState::new(&map);
+        assert!((state.stats.accuracy() - 100.0).abs() < 0.01);
     }
 
     #[test]
