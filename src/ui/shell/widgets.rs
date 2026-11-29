@@ -124,9 +124,11 @@ pub fn draw_button(
         fill
     };
     draw_panel(canvas, rect, 1, fill);
-    let lx = rect.x + (rect.w.saturating_sub(label.chars().count() as i32) / 2).max(1);
-    let ly = rect.y + rect.h / 2;
-    canvas.put_text(lx, ly, label, text);
+    let max_chars = (rect.w - 2).max(1) as usize;
+    let shown = truncate(label, max_chars);
+    let lx = rect.x + (rect.w.saturating_sub(shown.chars().count() as i32) / 2).max(1);
+    let ly = rect.y + (rect.h / 2).max(0);
+    canvas.put_text(lx, ly, &shown, text);
     hits.push(id, rect);
 }
 

@@ -2,16 +2,19 @@
 
 use crate::render::Rgb;
 
-pub const BG: Rgb = Rgb::new(18, 18, 24);
-pub const BG_PANEL: Rgb = Rgb::new(28, 28, 36);
-pub const BG_CARD: Rgb = Rgb::new(36, 36, 46);
-pub const BG_CARD_SEL: Rgb = Rgb::new(245, 245, 250);
-pub const BG_OVERLAY: Rgb = Rgb::new(22, 20, 28);
-pub const BG_SIDEBAR: Rgb = Rgb::new(32, 30, 40);
+pub const BG: Rgb = Rgb::new(14, 14, 20);
+pub const BG_PANEL: Rgb = Rgb::new(26, 26, 34);
+pub const BG_CARD: Rgb = Rgb::new(34, 34, 44);
+/// Selected set/diff — dark accent, bright text (not near-white).
+pub const BG_CARD_SEL: Rgb = Rgb::new(48, 58, 88);
+pub const BG_DIFF: Rgb = Rgb::new(28, 42, 36);
+pub const BG_DIFF_SEL: Rgb = Rgb::new(36, 72, 52);
+pub const BG_OVERLAY: Rgb = Rgb::new(20, 18, 26);
+pub const BG_SIDEBAR: Rgb = Rgb::new(30, 28, 38);
 
 pub const TEXT: Rgb = Rgb::new(240, 240, 245);
-pub const TEXT_DIM: Rgb = Rgb::new(140, 140, 155);
-pub const TEXT_ON_LIGHT: Rgb = Rgb::new(28, 28, 36);
+pub const TEXT_DIM: Rgb = Rgb::new(150, 150, 165);
+pub const TEXT_ON_LIGHT: Rgb = Rgb::new(20, 20, 28);
 pub const ACCENT: Rgb = Rgb::new(102, 191, 255);
 
 pub const PINK: Rgb = Rgb::new(240, 80, 140);

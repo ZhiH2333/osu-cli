@@ -12,11 +12,13 @@ use crate::ui::cover::CoverCache;
 
 use super::input::ShellEvent;
 use super::palette;
+use super::preview::PreviewPlayer;
 use super::widgets::{
     draw_button, draw_label, draw_panel, truncate, HitId, HitMap, Rect,
 };
 
 const COVER_DEBOUNCE: Duration = Duration::from_millis(120);
+const PREVIEW_DEBOUNCE: Duration = Duration::from_millis(350);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SelectNav {
@@ -60,6 +62,8 @@ pub struct SelectScene {
     last_move: Instant,
     toast: Option<(String, Instant)>,
     drag_last_row: Option<i32>,
+    preview: PreviewPlayer,
+    preview_entry: Option<usize>,
 }
 
 impl SelectScene {
@@ -78,9 +82,16 @@ impl SelectScene {
             last_move: Instant::now(),
             toast: None,
             drag_last_row: None,
+            preview: PreviewPlayer::default(),
+            preview_entry: None,
         };
         s.rebuild(entries);
         s
+    }
+
+    pub fn stop_preview(&mut self) {
+        self.preview.stop();
+        self.preview_entry = None;
     }
 
     pub fn rebuild(&mut self, entries: &[BeatmapEntry]) {
@@ -159,17 +170,44 @@ impl SelectScene {
         self.sets.get(row.set_i)
     }
 
+    fn tick_preview(&mut self, entries: &[BeatmapEntry], music_volume: f32) {
+        let Some(ei) = self.selected_entry() else {
+            self.stop_preview();
+            return;
+        };
+        if self.last_move.elapsed() < PREVIEW_DEBOUNCE {
+            if self.preview_entry != Some(ei) {
+                self.preview.stop();
+                self.preview_entry = None;
+            }
+            return;
+        }
+        if self.preview_entry == Some(ei) {
+            return;
+        }
+        let e = &entries[ei];
+        if !e.audio_available() {
+            self.stop_preview();
+            return;
+        }
+        self.preview
+            .play(&e.audio_path, e.preview_time, music_volume);
+        self.preview_entry = Some(ei);
+    }
+
     pub fn draw(
         &mut self,
         canvas: &mut PixelCanvas,
         hits: &mut HitMap,
         entries: &[BeatmapEntry],
         scores: &ScoreBook,
+        music_volume: f32,
     ) {
         hits.clear();
         let cols = canvas.cols();
         let rows = canvas.rows();
         canvas.fill_cells(0, 0, cols - 1, rows - 1, palette::BG);
+        self.tick_preview(entries, music_volume);
 
         let bottom_h = 4;
         let top_h = rows - bottom_h;
@@ -250,7 +288,7 @@ impl SelectScene {
             &truncate(&e.title, inner.w as usize),
             palette::TEXT,
         );
-        y += 1;
+        y += 2;
         draw_label(
             canvas,
             inner.x,
@@ -258,17 +296,23 @@ impl SelectScene {
             &truncate(&e.artist, inner.w as usize),
             palette::TEXT_DIM,
         );
-        y += 1;
+        y += 2;
         let pill = format!(
-            "{:.2} {}  mapped by {}",
+            "{:.2} {} · {}",
             e.overall_difficulty, e.version, e.creator
         );
-        draw_panel(canvas, Rect::new(inner.x, y, inner.w.min(pill.len() as i32 + 2), 1), 1, palette::od_tint(e.overall_difficulty));
+        let pill_w = inner.w.min(pill.chars().count() as i32 + 2).max(4);
+        draw_panel(
+            canvas,
+            Rect::new(inner.x, y, pill_w, 1),
+            0,
+            palette::od_tint(e.overall_difficulty),
+        );
         draw_label(
             canvas,
             inner.x + 1,
             y,
-            &truncate(&pill, (inner.w - 2).max(0) as usize),
+            &truncate(&pill, (pill_w - 2).max(0) as usize),
             palette::TEXT_ON_LIGHT,
         );
         y += 2;
@@ -278,14 +322,14 @@ impl SelectScene {
             inner.x,
             y,
             &format!(
-                "{}K  SN:{}  LN:{}  OD{:.1}",
+                "{}K   SN {}   LN {}   OD {:.1}",
                 e.key_count, taps, e.hold_count, e.overall_difficulty
             ),
             palette::TEXT_DIM,
         );
-        y += 2;
+        y += 3;
         draw_label(canvas, inner.x, y, "Personal Records", palette::ACCENT);
-        y += 1;
+        y += 2;
         let key = map_key_for(&e.osu_path);
         let records = scores.records_for(&key);
         if records.is_empty() {
@@ -328,7 +372,7 @@ impl SelectScene {
         draw_label(
             canvas,
             search.x + 1,
-            search.y,
+            search.y + 0,
             &truncate(&q, (search.w - 2).max(0) as usize),
             if self.query.is_empty() {
                 palette::TEXT_DIM
@@ -350,24 +394,24 @@ impl SelectScene {
             canvas,
             hits,
             HitId::SelectSort,
-            Rect::new(inner.x, inner.y + 2, 16, 1),
+            Rect::new(inner.x, inner.y + 3, 16, 2),
             sort_label,
             palette::BG_CARD,
-            palette::TEXT_DIM,
+            palette::TEXT,
             false,
         );
         draw_button(
             canvas,
             hits,
             HitId::SelectGroup,
-            Rect::new(inner.x + 17, inner.y + 2, 16, 1),
+            Rect::new(inner.x + 17, inner.y + 3, 16, 2),
             group_label,
             palette::BG_CARD,
-            palette::TEXT_DIM,
+            palette::TEXT,
             false,
         );
 
-        let list_y0 = inner.y + 4;
+        let list_y0 = inner.y + 6;
         let list_h = (inner.y1() - list_y0 + 1).max(1);
         let visible = list_h as usize;
         // Keep cursor in view
@@ -396,11 +440,7 @@ impl SelectScene {
                     } else {
                         palette::BG_CARD
                     };
-                    let fg = if selected {
-                        palette::TEXT_ON_LIGHT
-                    } else {
-                        palette::TEXT
-                    };
+                    let fg = palette::TEXT;
                     draw_panel(canvas, rect, 0, bg);
                     let set = &self.sets[row.set_i];
                     let mark = if self.expanded == Some(row.set_i) {
@@ -409,19 +449,28 @@ impl SelectScene {
                         "▸ "
                     };
                     let label = format!(
-                        "{}{}  ({} diffs)",
+                        "{}{}  ·{}",
                         mark,
-                        truncate(&format!("{} - {}", set.artist, set.title), (rect.w - 12).max(4) as usize),
+                        truncate(
+                            &format!("{} - {}", set.artist, set.title),
+                            (rect.w - 8).max(4) as usize
+                        ),
                         set.diffs.len()
                     );
-                    draw_label(canvas, rect.x + 1, y, &truncate(&label, (rect.w - 2) as usize), fg);
+                    draw_label(
+                        canvas,
+                        rect.x + 1,
+                        y,
+                        &truncate(&label, (rect.w - 2) as usize),
+                        fg,
+                    );
                     hits.push(HitId::SelectRow(row_i as u32), rect);
                 }
                 RowKind::Diff => {
                     let bg = if selected {
-                        diff_sel_bg()
+                        palette::BG_DIFF_SEL
                     } else {
-                        palette::BG_PANEL
+                        palette::BG_DIFF
                     };
                     draw_panel(canvas, rect, 0, bg);
                     let fg = if selected {
@@ -431,9 +480,9 @@ impl SelectScene {
                     };
                     draw_label(
                         canvas,
-                        rect.x + 1,
+                        rect.x + 2,
                         y,
-                        &truncate(&row.label, (rect.w - 2) as usize),
+                        &truncate(&row.label, (rect.w - 3) as usize),
                         fg,
                     );
                     hits.push(HitId::SelectDiff(row_i as u32), rect);
@@ -443,8 +492,9 @@ impl SelectScene {
     }
 
     fn draw_bottom(&self, canvas: &mut PixelCanvas, hits: &mut HitMap, area: Rect) {
-        let gap = 1;
-        let bw = (area.w - gap * 5) / 4;
+        draw_panel(canvas, area, 0, palette::BG);
+        let gap = 2;
+        let bw = ((area.w - gap * 5) / 4).max(8);
         let labels = [
             (HitId::SelectBack, "Back", palette::PINK),
             (HitId::SelectMods, "Mods", palette::GREEN),
@@ -453,7 +503,7 @@ impl SelectScene {
         ];
         let mut x = area.x + gap;
         for (id, label, color) in labels {
-            let rect = Rect::new(x, area.y + 1, bw, 2);
+            let rect = Rect::new(x, area.y + 1, bw, area.h.saturating_sub(2).max(2));
             draw_button(canvas, hits, id, rect, label, color, palette::TEXT, false);
             x += bw + gap;
         }
@@ -660,12 +710,4 @@ impl SelectScene {
         let ei = playable[seed % playable.len()];
         SelectNav::Play(ei)
     }
-}
-
-fn diff_sel_bg() -> crate::render::Rgb {
-    crate::render::Rgb::new(
-        palette::GREEN.r.saturating_add(30),
-        palette::GREEN.g,
-        palette::GREEN.b.saturating_add(20),
-    )
 }
