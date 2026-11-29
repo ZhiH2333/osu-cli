@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use crossterm::event::KeyCode;
 
 use crate::library::{build_sets, BeatmapEntry, BeatmapSet, SetGroup, SetSort};
-use crate::render::PixelCanvas;
+use crate::render::{kitty_image, PixelCanvas};
 use crate::scores::{map_key_for, ScoreBook};
 use crate::ui::cover::CoverCache;
 
@@ -64,6 +64,9 @@ pub struct SelectScene {
     drag_last_row: Option<i32>,
     preview: PreviewPlayer,
     preview_entry: Option<usize>,
+    /// Kitty cover sequences to append after canvas flush.
+    kitty_extra: String,
+    kitty_cover_path: Option<PathBuf>,
 }
 
 impl SelectScene {
@@ -84,6 +87,8 @@ impl SelectScene {
             drag_last_row: None,
             preview: PreviewPlayer::default(),
             preview_entry: None,
+            kitty_extra: String::new(),
+            kitty_cover_path: None,
         };
         s.rebuild(entries);
         s
@@ -92,6 +97,10 @@ impl SelectScene {
     pub fn stop_preview(&mut self) {
         self.preview.stop();
         self.preview_entry = None;
+    }
+
+    pub fn take_kitty_extra(&mut self) -> String {
+        std::mem::take(&mut self.kitty_extra)
     }
 
     pub fn rebuild(&mut self, entries: &[BeatmapEntry]) {
@@ -141,8 +150,8 @@ impl SelectScene {
                         set_i: si,
                         entry_i: Some(di),
                         label: format!(
-                            "  [{}K] {}  OD{:.1}",
-                            e.key_count, e.version, e.overall_difficulty
+                            "  [{}K] {}  {:.2}★",
+                            e.key_count, e.version, e.stars
                         ),
                     });
                 }
@@ -206,6 +215,7 @@ impl SelectScene {
         hits.clear();
         let cols = canvas.cols();
         let rows = canvas.rows();
+        canvas.clear_reserved();
         canvas.fill_cells(0, 0, cols - 1, rows - 1, palette::BG);
         self.tick_preview(entries, music_volume);
 
@@ -253,26 +263,89 @@ impl SelectScene {
             }
         }
 
-        let cover_h = 8.min(inner.h / 3);
+        let cover_h = ((inner.h * 2) / 5).clamp(12, 22);
         let cover_area = Rect::new(inner.x, inner.y, inner.w, cover_h);
+        draw_panel(canvas, cover_area, 1, palette::BG_CARD);
+        self.kitty_extra.clear();
+
         if settled {
-            if let Some(path) = &self.cover_path {
-                if let Some(cached) =
+            if let Some(path) = self.cover_path.clone() {
+                let use_kitty = kitty_image::graphics_supported();
+                if use_kitty {
+                    let need_tx = self.kitty_cover_path.as_ref() != Some(&path);
+                    if need_tx {
+                        let px_w = (cover_area.w as u32).saturating_mul(12).max(128);
+                        if let Some((tx, _w, _h)) = kitty_image::transmit_cover(&path, px_w) {
+                            self.kitty_extra.push_str(&tx);
+                            self.kitty_cover_path = Some(path.clone());
+                        } else {
+                            self.kitty_cover_path = None;
+                        }
+                    }
+                    if self.kitty_cover_path.is_some() {
+                        canvas.set_reserved(
+                            cover_area.x,
+                            cover_area.y,
+                            cover_area.x1(),
+                            cover_area.y1(),
+                        );
+                        self.kitty_extra.push_str(&kitty_image::place_cover(
+                            cover_area.x,
+                            cover_area.y,
+                            cover_area.w,
+                            cover_area.h,
+                        ));
+                    } else if let Some(cached) = self.covers.get_or_load(
+                        &path,
+                        cover_area.w as u16,
+                        cover_area.h as u16,
+                    ) {
+                        cached.blit(
+                            canvas,
+                            cover_area.x,
+                            cover_area.y,
+                            cover_area.w,
+                            cover_area.h,
+                        );
+                    }
+                } else if let Some(cached) =
                     self.covers
-                        .get_or_load(path, cover_area.w as u16, cover_area.h as u16)
+                        .get_or_load(&path, cover_area.w as u16, cover_area.h as u16)
                 {
-                    cached.blit(canvas, cover_area.x, cover_area.y, cover_area.w, cover_area.h);
+                    cached.blit(
+                        canvas,
+                        cover_area.x,
+                        cover_area.y,
+                        cover_area.w,
+                        cover_area.h,
+                    );
                 } else {
-                    draw_panel(canvas, cover_area, 1, palette::BG_CARD);
-                    draw_label(canvas, cover_area.x + 1, cover_area.y + cover_h / 2, "no cover", palette::TEXT_DIM);
+                    draw_label(
+                        canvas,
+                        cover_area.x + 1,
+                        cover_area.y + cover_h / 2,
+                        "no cover",
+                        palette::TEXT_DIM,
+                    );
                 }
             } else {
-                draw_panel(canvas, cover_area, 1, palette::BG_CARD);
-                draw_label(canvas, cover_area.x + 1, cover_area.y + cover_h / 2, "no cover", palette::TEXT_DIM);
+                self.kitty_cover_path = None;
+                draw_label(
+                    canvas,
+                    cover_area.x + 1,
+                    cover_area.y + cover_h / 2,
+                    "no cover",
+                    palette::TEXT_DIM,
+                );
             }
         } else {
-            draw_panel(canvas, cover_area, 1, palette::BG_CARD);
-            draw_label(canvas, cover_area.x + 1, cover_area.y + cover_h / 2, "…", palette::TEXT_DIM);
+            draw_label(
+                canvas,
+                cover_area.x + 1,
+                cover_area.y + cover_h / 2,
+                "…",
+                palette::TEXT_DIM,
+            );
         }
 
         let Some(ei) = self.selected_entry() else {
@@ -297,16 +370,14 @@ impl SelectScene {
             palette::TEXT_DIM,
         );
         y += 2;
-        let pill = format!(
-            "{:.2} {} · {}",
-            e.overall_difficulty, e.version, e.creator
-        );
+        // osu!-style star rating badge
+        let pill = format!("{:.2}★  {}  mapped by {}", e.stars, e.version, e.creator);
         let pill_w = inner.w.min(pill.chars().count() as i32 + 2).max(4);
         draw_panel(
             canvas,
             Rect::new(inner.x, y, pill_w, 1),
             0,
-            palette::od_tint(e.overall_difficulty),
+            palette::star_rgb(e.stars),
         );
         draw_label(
             canvas,

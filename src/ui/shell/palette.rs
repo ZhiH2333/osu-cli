@@ -36,13 +36,36 @@ pub fn grade_rgb(g: &str) -> Rgb {
 }
 
 pub fn od_tint(od: f32) -> Rgb {
-    if od < 2.0 {
-        GREEN
-    } else if od < 4.0 {
-        ACCENT
-    } else if od < 6.0 {
-        GOLD
-    } else {
-        PINK
+    star_rgb(od)
+}
+
+/// Approximate osu! difficulty colour spectrum by star rating.
+pub fn star_rgb(stars: f32) -> Rgb {
+    let s = stars.max(0.0);
+    // Key stops used by osu! (simplified): blue → cyan → green → yellow → orange → red → purple
+    let stops: [(f32, Rgb); 7] = [
+        (0.0, Rgb::new(66, 144, 251)),
+        (1.5, Rgb::new(79, 192, 255)),
+        (2.0, Rgb::new(79, 255, 213)),
+        (2.5, Rgb::new(124, 255, 79)),
+        (3.75, Rgb::new(246, 255, 79)),
+        (5.0, Rgb::new(255, 104, 104)),
+        (6.5, Rgb::new(255, 78, 217)),
+    ];
+    if s >= stops[stops.len() - 1].0 {
+        return stops[stops.len() - 1].1;
     }
+    for i in 0..stops.len() - 1 {
+        let (a, ca) = stops[i];
+        let (b, cb) = stops[i + 1];
+        if s >= a && s <= b {
+            let t = if b > a { (s - a) / (b - a) } else { 0.0 };
+            return Rgb::new(
+                (f32::from(ca.r) + (f32::from(cb.r) - f32::from(ca.r)) * t) as u8,
+                (f32::from(ca.g) + (f32::from(cb.g) - f32::from(ca.g)) * t) as u8,
+                (f32::from(ca.b) + (f32::from(cb.b) - f32::from(ca.b)) * t) as u8,
+            );
+        }
+    }
+    stops[0].1
 }

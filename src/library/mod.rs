@@ -36,6 +36,8 @@ pub struct BeatmapEntry {
     pub beatmap_set_id: Option<i64>,
     /// From `.osu` PreviewTime; `< 0` means unknown / start.
     pub preview_time: i32,
+    /// Estimated osu!mania star rating (`quaver_diff / 4.4`).
+    pub stars: f32,
 }
 
 impl BeatmapEntry {

@@ -13,9 +13,19 @@ use std::process::Command;
 
 use walkdir::WalkDir;
 
-use crate::beatmap::parse_osu_file;
+use crate::beatmap::{parse_osu_file, Beatmap};
+use crate::game::rating::{osu_estimate_star_rating, quaver_difficulty};
 
 use super::{BeatmapEntry, BeatmapSource};
+
+fn stars_for(map: &Beatmap) -> f32 {
+    let notes: Vec<(i32, Option<i32>, u8)> = map
+        .notes
+        .iter()
+        .map(|n| (n.time_ms, n.end_ms, n.column))
+        .collect();
+    osu_estimate_star_rating(quaver_difficulty(&notes, map.key_count, 1.0)) as f32
+}
 
 /// Lazer install root (`.../Application Support/osu`).
 #[derive(Debug, Clone)]
@@ -91,6 +101,7 @@ pub fn scan_lazer_mania(store: &LazerStore) -> Vec<BeatmapEntry> {
             .unwrap_or(0);
 
         let hold_count = map.notes.iter().filter(|n| n.is_hold()).count();
+        let stars = stars_for(&map);
         pending.push((
             BeatmapEntry {
                 artist: map.artist,
@@ -107,6 +118,7 @@ pub fn scan_lazer_mania(store: &LazerStore) -> Vec<BeatmapEntry> {
                 source: BeatmapSource::Lazer,
                 beatmap_set_id: map.beatmap_set_id,
                 preview_time: map.preview_time,
+                stars,
             },
             hash,
             map.audio_filename,
