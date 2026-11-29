@@ -5,7 +5,8 @@ use std::path::Path;
 
 use thiserror::Error;
 
-use super::types::{Beatmap, Note};
+use super::timing::DEFAULT_SLIDER_MULTIPLIER;
+use super::types::{Beatmap, Note, TimingPoint};
 
 #[derive(Debug, Error)]
 pub enum ParseError {
@@ -42,11 +43,13 @@ pub fn parse_osu_str(content: &str) -> Result<Beatmap, ParseError> {
     let mut mode: Option<u8> = None;
     let mut key_count: Option<u8> = None;
     let mut overall_difficulty = 5.0_f32;
+    let mut slider_multiplier = DEFAULT_SLIDER_MULTIPLIER;
     let mut audio_lead_in = 0_i32;
     let mut countdown = 1_u8;
     let mut preview_time = -1_i32;
     let mut beatmap_set_id: Option<i64> = None;
     let mut section = String::new();
+    let mut timing_points: Vec<TimingPoint> = Vec::new();
     let mut notes = Vec::new();
 
     for raw in content.lines() {
@@ -98,6 +101,12 @@ pub fn parse_osu_str(content: &str) -> Result<Beatmap, ParseError> {
                         "OverallDifficulty" => {
                             overall_difficulty = v.parse().unwrap_or(5.0);
                         }
+                        "SliderMultiplier" => {
+                            slider_multiplier = v.parse().unwrap_or(DEFAULT_SLIDER_MULTIPLIER);
+                            if !slider_multiplier.is_finite() || slider_multiplier <= 0.0 {
+                                slider_multiplier = DEFAULT_SLIDER_MULTIPLIER;
+                            }
+                        }
                         _ => {}
                     }
                 }
@@ -107,6 +116,11 @@ pub fn parse_osu_str(content: &str) -> Result<Beatmap, ParseError> {
                     if let Some(bg) = parse_background_event(line) {
                         background_filename = Some(bg);
                     }
+                }
+            }
+            "[TimingPoints]" => {
+                if let Some(tp) = parse_timing_point(line) {
+                    timing_points.push(tp);
                 }
             }
             "[HitObjects]" => {
@@ -138,6 +152,7 @@ pub fn parse_osu_str(content: &str) -> Result<Beatmap, ParseError> {
     };
 
     notes.sort_by_key(|n| (n.time_ms, n.column));
+    timing_points.sort_by_key(|t| t.time_ms);
 
     Ok(Beatmap {
         title,
@@ -149,12 +164,51 @@ pub fn parse_osu_str(content: &str) -> Result<Beatmap, ParseError> {
         mode,
         key_count,
         overall_difficulty,
+        slider_multiplier,
         audio_lead_in,
         countdown,
         preview_time,
         beatmap_set_id,
+        timing_points,
         notes,
         path: None,
+    })
+}
+
+/// Parse one TimingPoints CSV line. Invalid lines are skipped by caller.
+fn parse_timing_point(line: &str) -> Option<TimingPoint> {
+    // time, beatLength, meter, sampleSet, sampleIndex, volume, uninherited, effects
+    let parts: Vec<&str> = line.split(',').map(str::trim).collect();
+    if parts.len() < 2 {
+        return None;
+    }
+    let time_ms: i32 = parts[0].parse().ok()?;
+    let beat_length: f64 = parts[1].parse().ok()?;
+    if !beat_length.is_finite() {
+        return None;
+    }
+    let meter = parts.get(2).and_then(|s| s.parse().ok()).unwrap_or(4);
+    let sample_set = parts.get(3).and_then(|s| s.parse().ok()).unwrap_or(0);
+    let sample_index = parts.get(4).and_then(|s| s.parse().ok()).unwrap_or(0);
+    let volume = parts
+        .get(5)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(100)
+        .min(100);
+    let uninherited = parts
+        .get(6)
+        .map(|s| *s != "0")
+        .unwrap_or(beat_length > 0.0);
+    let effects = parts.get(7).and_then(|s| s.parse().ok()).unwrap_or(0);
+    Some(TimingPoint {
+        time_ms,
+        beat_length,
+        meter,
+        sample_set,
+        sample_index,
+        volume,
+        uninherited,
+        effects,
     })
 }
 
@@ -271,12 +325,14 @@ Version:4K Easy
 [Difficulty]
 CircleSize:4
 OverallDifficulty:5
+SliderMultiplier:1.4
 
 [Events]
 0,0,"bg.jpg",0,0
 
 [TimingPoints]
 0,500,4,1,0,100,1,0
+1000,-50,4,1,0,100,0,1
 
 [HitObjects]
 64,192,1000,1,0,0:0:0:0:
@@ -307,6 +363,13 @@ OverallDifficulty:5
         assert_eq!(map.notes[2].end_ms, Some(1800));
         assert_eq!(map.notes[2].column, 2);
         assert_eq!(map.countdown, 1);
+        assert!((map.slider_multiplier - 1.4).abs() < 1e-6);
+        assert_eq!(map.timing_points.len(), 2);
+        assert!(map.timing_points[0].uninherited);
+        assert!(!map.timing_points[1].uninherited);
+        assert!(map.timing_points[1].is_kiai());
+        let scroll = map.scroll_map();
+        assert!((scroll.sv_at(1200.0) - 2.0).abs() < 1e-6);
         // first note @1000 → auto lead-in 800 so session has 1800ms prep
         assert_eq!(map.effective_lead_in_ms(), 800);
     }

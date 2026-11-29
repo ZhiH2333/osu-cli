@@ -1,5 +1,7 @@
 pub mod parse;
+pub mod timing;
 pub mod types;
 
 pub use parse::parse_osu_file;
-pub use types::{Beatmap, Note};
+pub use timing::{ScrollMap, DEFAULT_SLIDER_MULTIPLIER};
+pub use types::{Beatmap, Note, TimingPoint};

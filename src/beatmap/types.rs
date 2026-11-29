@@ -2,6 +2,8 @@
 
 use std::path::PathBuf;
 
+use super::timing::ScrollMap;
+
 /// A single playable mania note.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Note {
@@ -19,6 +21,27 @@ impl Note {
     }
 }
 
+/// One `[TimingPoints]` line.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TimingPoint {
+    pub time_ms: i32,
+    /// Uninherited: ms per beat. Inherited: negative SV percent (`-100` = 1x).
+    pub beat_length: f64,
+    pub meter: u8,
+    pub sample_set: u8,
+    pub sample_index: u8,
+    pub volume: u8,
+    pub uninherited: bool,
+    /// Bit 0 = kiai.
+    pub effects: u8,
+}
+
+impl TimingPoint {
+    pub fn is_kiai(&self) -> bool {
+        self.effects & 1 != 0
+    }
+}
+
 /// Parsed mania beatmap.
 #[derive(Debug, Clone)]
 pub struct Beatmap {
@@ -33,6 +56,7 @@ pub struct Beatmap {
     pub mode: u8,
     pub key_count: u8,
     pub overall_difficulty: f32,
+    pub slider_multiplier: f32,
     pub audio_lead_in: i32,
     /// `0` = off, `1` = normal, `2` = half, `3` = double (osu! Countdown).
     pub countdown: u8,
@@ -40,6 +64,7 @@ pub struct Beatmap {
     pub preview_time: i32,
     /// Online beatmap set id when present (used for lazer audio grouping).
     pub beatmap_set_id: Option<i64>,
+    pub timing_points: Vec<TimingPoint>,
     pub notes: Vec<Note>,
     /// Path to the `.osu` file when loaded from disk.
     pub path: Option<PathBuf>,
@@ -58,6 +83,11 @@ impl Beatmap {
 
     pub fn first_note_ms(&self) -> Option<i32> {
         self.notes.first().map(|n| n.time_ms)
+    }
+
+    /// SV / scroll-position map for this chart.
+    pub fn scroll_map(&self) -> ScrollMap {
+        ScrollMap::from_timing(&self.timing_points, self.slider_multiplier)
     }
 
     /// Silence before audio starts: `max(AudioLeadIn, 1800 − firstNote)`.
