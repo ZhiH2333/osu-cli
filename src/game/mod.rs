@@ -1,4 +1,5 @@
 pub mod judge;
+pub mod rating;
 pub mod state;
 
 pub use judge::Judgment;
