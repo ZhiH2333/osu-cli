@@ -39,11 +39,13 @@ impl AudioPlayer {
     pub fn open(path: &Path, lead_in_ms: i32) -> Result<Self, AudioError> {
         // ~20ms @ 48kHz — rodio's default ~50–100ms makes chart feel early.
         const TARGET_FRAMES: u32 = 1024;
-        let handle = DeviceSinkBuilder::from_default_device()
+        let mut handle = DeviceSinkBuilder::from_default_device()
             .map_err(|e| AudioError::Device(e.to_string()))?
             .with_buffer_size(BufferSize::Fixed(TARGET_FRAMES))
             .open_stream()
             .map_err(|e| AudioError::Device(e.to_string()))?;
+        // Prevent eprintln on Drop from corrupting PixelCanvas / alternate screen.
+        handle.log_on_drop(false);
 
         let sample_rate = handle.config().sample_rate().get();
         let frames = match handle.config().buffer_size() {
