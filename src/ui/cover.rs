@@ -9,6 +9,8 @@ use ratatui::layout::Rect;
 use ratatui::style::Color;
 use ratatui::widgets::Widget;
 
+use crate::render::{PixelCanvas, Rgb};
+
 const MAX_CACHE: usize = 48;
 
 #[derive(Clone)]
@@ -48,6 +50,40 @@ impl CoverCache {
             self.order.push(key.clone());
         }
         self.entries.get(&key)
+    }
+}
+
+impl CachedCover {
+    /// Blit half-block cover into a PixelCanvas cell rect.
+    pub fn blit(&self, canvas: &mut PixelCanvas, x: i32, y: i32, max_w: i32, max_h: i32) {
+        let w = (self.width as i32).min(max_w);
+        let h = (self.height as i32).min(max_h);
+        for row in 0..h {
+            for col in 0..w {
+                let idx = row as usize * self.width as usize + col as usize;
+                let Some(&(fg, bg)) = self.cells.get(idx) else {
+                    continue;
+                };
+                let cx = x + col;
+                let cy = y + row;
+                let py0 = cy * 8;
+                let top = color_to_rgb(fg);
+                let bot = color_to_rgb(bg);
+                for py in py0..py0 + 4 {
+                    canvas.set_pixel(cx, py, top);
+                }
+                for py in py0 + 4..py0 + 8 {
+                    canvas.set_pixel(cx, py, bot);
+                }
+            }
+        }
+    }
+}
+
+fn color_to_rgb(c: Color) -> Rgb {
+    match c {
+        Color::Rgb(r, g, b) => Rgb::new(r, g, b),
+        _ => Rgb::new(24, 24, 30),
     }
 }
 

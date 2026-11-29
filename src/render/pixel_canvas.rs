@@ -199,6 +199,94 @@ impl PixelCanvas {
         }
     }
 
+    /// Fill a cell-space rectangle (`cy` in rows). `radius` ≈ corner cut in cells.
+    pub fn fill_round_rect_cells(
+        &mut self,
+        mut cx0: i32,
+        mut cy0: i32,
+        mut cx1: i32,
+        mut cy1: i32,
+        radius: i32,
+        color: Rgb,
+    ) {
+        if cx1 < cx0 {
+            std::mem::swap(&mut cx0, &mut cx1);
+        }
+        if cy1 < cy0 {
+            std::mem::swap(&mut cy0, &mut cy1);
+        }
+        let r = radius.max(0).min((cx1 - cx0).max(0) / 2).min((cy1 - cy0).max(0) / 2);
+        let py0 = cy0 * 8;
+        let py1 = (cy1 + 1) * 8 - 1;
+        for cy in cy0..=cy1 {
+            for cx in cx0..=cx1 {
+                let mut skip = false;
+                if r > 0 {
+                    let in_tl = cx < cx0 + r && cy < cy0 + r;
+                    let in_tr = cx > cx1 - r && cy < cy0 + r;
+                    let in_bl = cx < cx0 + r && cy > cy1 - r;
+                    let in_br = cx > cx1 - r && cy > cy1 - r;
+                    if in_tl || in_tr || in_bl || in_br {
+                        let ox = if in_tl || in_bl {
+                            (cx - cx0) as f32 + 0.5
+                        } else {
+                            (cx1 - cx) as f32 + 0.5
+                        };
+                        let oy = if in_tl || in_tr {
+                            (cy - cy0) as f32 + 0.5
+                        } else {
+                            (cy1 - cy) as f32 + 0.5
+                        };
+                        // Corner circle centered at (r,r) in cell space.
+                        let dx = ox - r as f32;
+                        let dy = oy - r as f32;
+                        if dx * dx + dy * dy > (r as f32) * (r as f32) {
+                            skip = true;
+                        }
+                    }
+                }
+                if skip {
+                    continue;
+                }
+                // Solid fill must wipe prior text so overlays don't stack glyphs.
+                if (0..self.cols).contains(&cx) && (0..self.rows).contains(&cy) {
+                    let tidx = (cy * self.cols + cx) as usize;
+                    self.text_cp[tidx] = 0;
+                }
+                let y0 = cy * 8;
+                let y1 = y0 + 7;
+                for py in y0.max(py0)..=y1.min(py1) {
+                    self.set_pixel(cx, py, color);
+                }
+            }
+        }
+    }
+
+    /// Cell-aligned solid fill (full row height).
+    pub fn fill_cells(&mut self, cx0: i32, cy0: i32, cx1: i32, cy1: i32, color: Rgb) {
+        self.fill_round_rect_cells(cx0, cy0, cx1, cy1, 0, color);
+    }
+
+    /// Clear text glyphs in a cell rectangle (keeps pixels).
+    pub fn clear_text_cells(&mut self, mut cx0: i32, mut cy0: i32, mut cx1: i32, mut cy1: i32) {
+        if cx1 < cx0 {
+            std::mem::swap(&mut cx0, &mut cx1);
+        }
+        if cy1 < cy0 {
+            std::mem::swap(&mut cy0, &mut cy1);
+        }
+        cx0 = cx0.max(0);
+        cy0 = cy0.max(0);
+        cx1 = cx1.min(self.cols - 1);
+        cy1 = cy1.min(self.rows - 1);
+        for cy in cy0..=cy1 {
+            for cx in cx0..=cx1 {
+                let idx = (cy * self.cols + cx) as usize;
+                self.text_cp[idx] = 0;
+            }
+        }
+    }
+
     pub fn fill_rect_bg(
         &mut self,
         mut cx0: i32,
