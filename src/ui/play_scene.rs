@@ -67,6 +67,31 @@ pub fn fade_to_bg(c: Rgb, a: f32) -> Rgb {
     mix_rgb(FLASH_BG, c, a)
 }
 
+/// Side-rail tint from current SV. None near 1.0 (normal speed).
+fn sv_edge_color(sv: f64) -> Option<Rgb> {
+    const DEAD: f64 = 0.08;
+    if (sv - 1.0).abs() < DEAD {
+        return None;
+    }
+    if sv > 1.0 {
+        // Faster → red. Full at 2x.
+        let t = ((sv - 1.0) / 1.0).clamp(0.0, 1.0);
+        Some(Rgb::new(
+            (40.0 + 180.0 * t) as u8,
+            (12.0 * (1.0 - t)) as u8,
+            (16.0 * (1.0 - t)) as u8,
+        ))
+    } else {
+        // Slower → blue. Full at 0.5x.
+        let t = ((1.0 - sv) / 0.5).clamp(0.0, 1.0);
+        Some(Rgb::new(
+            (12.0 * (1.0 - t)) as u8,
+            (24.0 + 40.0 * t) as u8,
+            (40.0 + 180.0 * t) as u8,
+        ))
+    }
+}
+
 fn mix_rgb(a: Rgb, b: Rgb, t: f32) -> Rgb {
     let t = t.clamp(0.0, 1.0);
     Rgb::new(
@@ -338,7 +363,7 @@ pub fn draw_play(canvas: &mut PixelCanvas, args: &DrawPlayArgs<'_>) -> String {
     // Pixel scale: at SV 1.0, `approach_ms` of scroll units spans the playfield.
     let px_per_unit = layout.judge_px_y as f64 / args.approach_ms.max(1.0);
     let now_pos = args.scroll.pos(args.time_ms);
-    let kiai = args.scroll.kiai_at(args.time_ms);
+    let sv = args.scroll.sv_at(args.time_ms);
     let mut kitty_out = String::new();
 
     // Hit flashes: short column above judge line; all lanes share one fade clock.
@@ -367,9 +392,8 @@ pub fn draw_play(canvas: &mut PixelCanvas, args: &DrawPlayArgs<'_>) -> String {
         }
     }
 
-    // Kiai: warm playfield edge tint
-    if kiai {
-        let edge = Rgb::new(60, 40, 20);
+    // Side rails: red when speeding up (SV>1), blue when slowing (SV<1).
+    if let Some(edge) = sv_edge_color(sv) {
         canvas.fill_rect(
             layout.origin_col - 1,
             0,
@@ -392,7 +416,7 @@ pub fn draw_play(canvas: &mut PixelCanvas, args: &DrawPlayArgs<'_>) -> String {
         layout.judge_px_y - 1,
         layout.origin_col + layout.play_cells - 1,
         layout.judge_px_y + 1,
-        if kiai { GOLD } else { WHITE },
+        WHITE,
     );
 
     // Big combo under notes
@@ -523,17 +547,11 @@ pub fn draw_play(canvas: &mut PixelCanvas, args: &DrawPlayArgs<'_>) -> String {
     );
     canvas.put_text(1, 3, &format!("QR {:.2}", args.live.quaver_rating), PURPLE);
     canvas.put_text(1, 4, &format!("PP {:.2}", args.live.osu_pp), GOLD);
-    let sv = args.scroll.sv_at(args.time_ms);
     canvas.put_text(
         1,
         5,
-        &format!(
-            "SPEED {:.1}x  SV {:.2}{}",
-            args.scroll_speed,
-            sv,
-            if kiai { "  KIAI" } else { "" }
-        ),
-        if kiai { GOLD } else { GRAY },
+        &format!("SPEED {:.1}x", args.scroll_speed),
+        GRAY,
     );
 
     // Judgment label sits just below the big combo digits.
