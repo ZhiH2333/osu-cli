@@ -173,6 +173,49 @@ pub fn place_background_sides(
     out
 }
 
+const COVER_IMAGE_ID: i32 = 201;
+
+/// Whether this terminal likely supports Kitty graphics.
+pub fn graphics_supported() -> bool {
+    if std::env::var_os("KITTY_WINDOW_ID").is_some() {
+        return true;
+    }
+    let term = std::env::var("TERM").unwrap_or_default();
+    if term.contains("kitty") || term.contains("xterm-kitty") {
+        return true;
+    }
+    matches!(
+        std::env::var("TERM_PROGRAM").as_deref(),
+        Ok("WezTerm") | Ok("iTerm.app")
+    )
+}
+
+/// Transmit a cover image (id 201), scaled to fit roughly `max_cell_w` cells wide.
+pub fn transmit_cover(path: &Path, max_px_w: u32) -> Option<(String, u32, u32)> {
+    let mut img = image::open(path).ok()?.into_rgba8();
+    let (mut w, mut h) = img.dimensions();
+    let max_w = max_px_w.max(64);
+    if w > max_w {
+        let nh = (h as u64 * max_w as u64 / w as u64) as u32;
+        img = image::imageops::resize(&img, max_w, nh.max(1), image::imageops::FilterType::Lanczos3);
+        w = max_w;
+        h = nh.max(1);
+    }
+    let png = encode_png(&img)?;
+    let b64 = base64_encode(&png);
+    let hdr = format!("a=t,f=100,t=d,i={COVER_IMAGE_ID},q=2,");
+    Some((chunked_transmit(&b64, &hdr), w, h))
+}
+
+/// Place cover image id 201 at cell `(col, row)` spanning `c`×`r` cells.
+pub fn place_cover(col: i32, row: i32, c: i32, r: i32) -> String {
+    format!(
+        "\x1b[{};{}H\x1b_Ga=p,i={COVER_IMAGE_ID},p=10,c={c},r={r},C=1,q=2\x1b\\",
+        row + 1,
+        col + 1
+    )
+}
+
 pub fn place_circle(row_top: i32, col: i32, image_id: i32, placement_id: i32, c: i32, r: i32) -> String {
     format!(
         "\x1b[{};{}H\x1b_Ga=p,i={image_id},p={placement_id},c={c},r={r},C=1,q=2\x1b\\",

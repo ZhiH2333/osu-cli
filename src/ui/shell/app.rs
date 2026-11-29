@@ -12,7 +12,7 @@ use crate::config::Config;
 use crate::library::{
     import_lazer_maps, scan_lazer_mania, scan_playable_library, BeatmapEntry, LazerStore,
 };
-use crate::render::PixelCanvas;
+use crate::render::{kitty_image, PixelCanvas};
 use crate::scores::ScoreBook;
 use crate::theme::Theme;
 use crate::ui::{load_and_play, PlayOptions};
@@ -69,6 +69,7 @@ pub fn run_shell(
         }
 
         // Draw base scene
+        let mut kitty_extra = String::new();
         match &mut scene {
             Scene::Menu(m) => m.draw(&mut canvas, &mut hits),
             Scene::CopyLazer(c) => c.draw(&mut canvas, &mut hits),
@@ -80,12 +81,14 @@ pub fn run_shell(
                     scores,
                     config.music_volume,
                 );
+                kitty_extra = s.take_kitty_extra();
             }
         }
         if let Overlay::Settings(settings) = &mut overlay {
+            kitty_extra.clear();
             settings.draw(&mut canvas, &mut hits, config);
         }
-        input::flush_canvas(&mut canvas)?;
+        input::flush_canvas_extra(&mut canvas, &kitty_extra)?;
 
         // Drive Copy Lazer import once when entering that scene.
         if let Scene::CopyLazer(copy) = &mut scene {
@@ -177,10 +180,12 @@ pub fn run_shell(
                     match nav {
                         SelectNav::Back => {
                             sel.stop_preview();
+                            let _ = stdout().write_all(kitty_image::delete_all().as_bytes());
                             scene = Scene::Menu(MenuScene::default());
                         }
                         SelectNav::OpenSettings => {
                             sel.stop_preview();
+                            let _ = stdout().write_all(kitty_image::delete_all().as_bytes());
                             overlay = Overlay::Settings(SettingsScene::default());
                         }
                         SelectNav::Play(idx) => {
@@ -188,6 +193,7 @@ pub fn run_shell(
                             if let Some(e) = entry {
                                 if e.audio_available() {
                                     sel.stop_preview();
+                                    let _ = stdout().write_all(kitty_image::delete_all().as_bytes());
                                     let _ = input::disable_mouse();
                                     let opts = PlayOptions::from_config(config);
                                     let _ = load_and_play(

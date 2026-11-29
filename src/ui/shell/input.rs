@@ -82,8 +82,16 @@ fn map_mouse(m: MouseEvent) -> Option<ShellEvent> {
 }
 
 pub fn flush_canvas(canvas: &mut crate::render::PixelCanvas) -> std::io::Result<()> {
+    flush_canvas_extra(canvas, "")
+}
+
+pub fn flush_canvas_extra(
+    canvas: &mut crate::render::PixelCanvas,
+    extra: &str,
+) -> std::io::Result<()> {
     let mut buf = String::new();
     canvas.flush(&mut buf);
+    buf.push_str(extra);
     let mut out = stdout();
     out.write_all(buf.as_bytes())?;
     out.flush()?;
