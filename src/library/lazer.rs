@@ -105,6 +105,7 @@ pub fn scan_lazer_mania(store: &LazerStore) -> Vec<BeatmapEntry> {
                 audio_path: store.files_dir().join("__missing_audio__"),
                 cover_path: None,
                 source: BeatmapSource::Lazer,
+                beatmap_set_id: map.beatmap_set_id,
             },
             hash,
             map.audio_filename,

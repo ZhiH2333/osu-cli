@@ -33,11 +33,31 @@ pub struct BeatmapEntry {
     /// Resolved background/cover image next to the map when available.
     pub cover_path: Option<PathBuf>,
     pub source: BeatmapSource,
+    pub beatmap_set_id: Option<i64>,
 }
 
 impl BeatmapEntry {
     pub fn display_name(&self) -> String {
         format!("{} - {} [{}]", self.artist, self.title, self.version)
+    }
+
+    /// Stable key for grouping difficulties into one set card.
+    pub fn set_key(&self) -> String {
+        if let Some(id) = self.beatmap_set_id {
+            return format!("set:{id}");
+        }
+        let parent = self
+            .osu_path
+            .parent()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        format!(
+            "meta:{}|{}|{}|{}",
+            self.artist.to_lowercase(),
+            self.title.to_lowercase(),
+            self.creator.to_lowercase(),
+            parent
+        )
     }
 
     pub fn matches_query(&self, query: &str) -> bool {
@@ -52,6 +72,92 @@ impl BeatmapEntry {
     pub fn audio_available(&self) -> bool {
         self.audio_path.is_file()
     }
+}
+
+/// One beatmap set (multiple difficulties) for carousel UI.
+#[derive(Debug, Clone)]
+pub struct BeatmapSet {
+    pub key: String,
+    pub artist: String,
+    pub title: String,
+    pub creator: String,
+    pub cover_path: Option<PathBuf>,
+    /// Indices into the flat entry list.
+    pub diffs: Vec<usize>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SetSort {
+    Artist,
+    Title,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SetGroup {
+    All,
+    Artist,
+}
+
+/// Build set cards from filtered entry indices.
+pub fn build_sets(
+    entries: &[BeatmapEntry],
+    filtered: &[usize],
+    sort: SetSort,
+) -> Vec<BeatmapSet> {
+    use std::collections::HashMap;
+    let mut order: Vec<String> = Vec::new();
+    let mut map: HashMap<String, BeatmapSet> = HashMap::new();
+
+    for &idx in filtered {
+        let e = &entries[idx];
+        let key = e.set_key();
+        if let Some(set) = map.get_mut(&key) {
+            set.diffs.push(idx);
+            if set.cover_path.is_none() {
+                set.cover_path = e.cover_path.clone();
+            }
+        } else {
+            order.push(key.clone());
+            map.insert(
+                key.clone(),
+                BeatmapSet {
+                    key,
+                    artist: e.artist.clone(),
+                    title: e.title.clone(),
+                    creator: e.creator.clone(),
+                    cover_path: e.cover_path.clone(),
+                    diffs: vec![idx],
+                },
+            );
+        }
+    }
+
+    for set in map.values_mut() {
+        set.diffs.sort_by(|&a, &b| {
+            entries[a]
+                .overall_difficulty
+                .partial_cmp(&entries[b].overall_difficulty)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then(entries[a].version.cmp(&entries[b].version))
+        });
+    }
+
+    let mut sets: Vec<BeatmapSet> = order.into_iter().filter_map(|k| map.remove(&k)).collect();
+    match sort {
+        SetSort::Artist => sets.sort_by(|a, b| {
+            a.artist
+                .to_lowercase()
+                .cmp(&b.artist.to_lowercase())
+                .then(a.title.to_lowercase().cmp(&b.title.to_lowercase()))
+        }),
+        SetSort::Title => sets.sort_by(|a, b| {
+            a.title
+                .to_lowercase()
+                .cmp(&b.title.to_lowercase())
+                .then(a.artist.to_lowercase().cmp(&b.artist.to_lowercase()))
+        }),
+    }
+    sets
 }
 
 /// Scan the app import library and an optional classic Songs directory.

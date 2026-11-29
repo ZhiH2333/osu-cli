@@ -73,6 +73,7 @@ pub fn entry_from_map(map: Beatmap, osu_path: &Path) -> Option<BeatmapEntry> {
         audio_path,
         cover_path,
         source: super::BeatmapSource::Library,
+        beatmap_set_id: map.beatmap_set_id,
     })
 }
 
