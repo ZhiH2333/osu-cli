@@ -325,6 +325,8 @@ pub struct DrawPlayArgs<'a> {
     pub paused: bool,
     pub pause_sel: usize,
     pub show_skip: bool,
+    /// Chart SV / scroll-position map (1.0 SV ≈ 1 ms of scroll unit).
+    pub scroll: &'a crate::beatmap::ScrollMap,
 }
 
 /// Draw playfield into canvas. Returns kitty placement string for round_kitty notes.
@@ -333,7 +335,10 @@ pub fn draw_play(canvas: &mut PixelCanvas, args: &DrawPlayArgs<'_>) -> String {
     let rows = canvas.rows();
     let key_count = args.state.key_count as usize;
     let layout = PlayLayout::compute(cols, rows, key_count);
-    let px_per_ms = layout.judge_px_y as f64 / args.approach_ms.max(1.0);
+    // Pixel scale: at SV 1.0, `approach_ms` of scroll units spans the playfield.
+    let px_per_unit = layout.judge_px_y as f64 / args.approach_ms.max(1.0);
+    let now_pos = args.scroll.pos(args.time_ms);
+    let kiai = args.scroll.kiai_at(args.time_ms);
     let mut kitty_out = String::new();
 
     // Hit flashes: short column above judge line; all lanes share one fade clock.
@@ -362,13 +367,32 @@ pub fn draw_play(canvas: &mut PixelCanvas, args: &DrawPlayArgs<'_>) -> String {
         }
     }
 
+    // Kiai: warm playfield edge tint
+    if kiai {
+        let edge = Rgb::new(60, 40, 20);
+        canvas.fill_rect(
+            layout.origin_col - 1,
+            0,
+            layout.origin_col - 1,
+            layout.judge_px_y,
+            edge,
+        );
+        canvas.fill_rect(
+            layout.origin_col + layout.play_cells,
+            0,
+            layout.origin_col + layout.play_cells,
+            layout.judge_px_y,
+            edge,
+        );
+    }
+
     // Judge line
     canvas.fill_rect(
         layout.origin_col,
         layout.judge_px_y - 1,
         layout.origin_col + layout.play_cells - 1,
         layout.judge_px_y + 1,
-        WHITE,
+        if kiai { GOLD } else { WHITE },
     );
 
     // Big combo under notes
@@ -384,23 +408,34 @@ pub fn draw_play(canvas: &mut PixelCanvas, args: &DrawPlayArgs<'_>) -> String {
         );
     }
 
-    // Notes
-    let approach_i = args.approach_ms.round() as i32;
-    let notes = args.state.visible_notes(args.time_ms.round() as i32, approach_i);
+    // Notes — generous time window then filter by scroll distance (SV-aware).
+    let look_ms = (args.approach_ms * 6.0).max(2000.0).round() as i32;
+    let notes = args.state.visible_notes(args.time_ms.round() as i32, look_ms);
+    let max_scroll = args.approach_ms * 1.25;
     for (i, (note, holding)) in notes.iter().enumerate() {
+        let head_dist = args.scroll.pos(f64::from(note.time_ms)) - now_pos;
+        let tail_dist = note
+            .end_ms
+            .map(|e| args.scroll.pos(f64::from(e)) - now_pos);
+        let on_screen = *holding
+            || (0.0..=max_scroll).contains(&head_dist)
+            || tail_dist.is_some_and(|d| d >= -args.approach_ms * 0.25 && d <= max_scroll);
+        if !on_screen {
+            continue;
+        }
+
         let cx0 = layout.origin_col + note.column as i32 * layout.lane_cells;
         let cx1 = cx0 + layout.lane_cells - 1;
         let head_y = if *holding {
             layout.judge_px_y
         } else {
-            layout.judge_px_y
-                - ((f64::from(note.time_ms) - args.time_ms) * px_per_ms).round() as i32
+            layout.judge_px_y - (head_dist * px_per_unit).round() as i32
         };
         let nc = lane_color(note.column as usize, key_count);
 
         if let Some(end) = note.end_ms {
-            let tail_y =
-                layout.judge_px_y - ((f64::from(end) - args.time_ms) * px_per_ms).round() as i32;
+            let td = args.scroll.pos(f64::from(end)) - now_pos;
+            let tail_y = layout.judge_px_y - (td * px_per_unit).round() as i32;
             canvas.fill_rect(cx0, head_y.min(tail_y), cx1, head_y.max(tail_y), nc);
             match args.note_shape {
                 NoteShape::Round if tail_y > -64 && tail_y < rows * 8 + 64 => {
@@ -488,12 +523,17 @@ pub fn draw_play(canvas: &mut PixelCanvas, args: &DrawPlayArgs<'_>) -> String {
     );
     canvas.put_text(1, 3, &format!("QR {:.2}", args.live.quaver_rating), PURPLE);
     canvas.put_text(1, 4, &format!("PP {:.2}", args.live.osu_pp), GOLD);
-    let speed_ms = (rows as f64 * 8.0) / px_per_ms;
+    let sv = args.scroll.sv_at(args.time_ms);
     canvas.put_text(
         1,
         5,
-        &format!("SPEED {:.1}x {:.0}ms", args.scroll_speed, speed_ms),
-        GRAY,
+        &format!(
+            "SPEED {:.1}x  SV {:.2}{}",
+            args.scroll_speed,
+            sv,
+            if kiai { "  KIAI" } else { "" }
+        ),
+        if kiai { GOLD } else { GRAY },
     );
 
     // Judgment label sits just below the big combo digits.

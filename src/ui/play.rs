@@ -183,6 +183,8 @@ fn play_once(
 
     let hitsound = HitSound::open(map_dir, opts.effect_volume);
 
+    let scroll_map = beatmap.scroll_map();
+
     let note_inputs: Vec<(i32, Option<i32>, u8)> = beatmap
         .notes
         .iter()
@@ -473,6 +475,7 @@ fn play_once(
                 paused,
                 pause_sel,
                 show_skip,
+                scroll: &scroll_map,
             },
         );
 

@@ -379,10 +379,12 @@ mod tests {
             mode: 3,
             key_count: 4,
             overall_difficulty: 5.0,
+            slider_multiplier: 1.4,
             audio_lead_in: 0,
             countdown: 1,
             preview_time: -1,
             beatmap_set_id: None,
+            timing_points: Vec::new(),
             notes,
             path: None,
         }
