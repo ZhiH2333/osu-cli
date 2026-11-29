@@ -4,6 +4,7 @@ mod app;
 mod input;
 mod menu_scene;
 mod palette;
+mod preview;
 mod select_scene;
 mod settings_scene;
 mod widgets;

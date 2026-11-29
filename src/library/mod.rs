@@ -34,6 +34,8 @@ pub struct BeatmapEntry {
     pub cover_path: Option<PathBuf>,
     pub source: BeatmapSource,
     pub beatmap_set_id: Option<i64>,
+    /// From `.osu` PreviewTime; `< 0` means unknown / start.
+    pub preview_time: i32,
 }
 
 impl BeatmapEntry {

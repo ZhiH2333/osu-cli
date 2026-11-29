@@ -106,6 +106,7 @@ pub fn scan_lazer_mania(store: &LazerStore) -> Vec<BeatmapEntry> {
                 cover_path: None,
                 source: BeatmapSource::Lazer,
                 beatmap_set_id: map.beatmap_set_id,
+                preview_time: map.preview_time,
             },
             hash,
             map.audio_filename,

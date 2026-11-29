@@ -72,7 +72,15 @@ pub fn run_shell(
         match &mut scene {
             Scene::Menu(m) => m.draw(&mut canvas, &mut hits),
             Scene::CopyLazer(c) => c.draw(&mut canvas, &mut hits),
-            Scene::Select(s) => s.draw(&mut canvas, &mut hits, &entries, scores),
+            Scene::Select(s) => {
+                s.draw(
+                    &mut canvas,
+                    &mut hits,
+                    &entries,
+                    scores,
+                    config.music_volume,
+                );
+            }
         }
         if let Overlay::Settings(settings) = &mut overlay {
             settings.draw(&mut canvas, &mut hits, config);
@@ -168,15 +176,18 @@ pub fn run_shell(
                     let nav = sel.handle(&ev, &hits, &entries);
                     match nav {
                         SelectNav::Back => {
+                            sel.stop_preview();
                             scene = Scene::Menu(MenuScene::default());
                         }
                         SelectNav::OpenSettings => {
+                            sel.stop_preview();
                             overlay = Overlay::Settings(SettingsScene::default());
                         }
                         SelectNav::Play(idx) => {
                             let entry = entries.get(idx).cloned();
                             if let Some(e) = entry {
                                 if e.audio_available() {
+                                    sel.stop_preview();
                                     let _ = input::disable_mouse();
                                     let opts = PlayOptions::from_config(config);
                                     let _ = load_and_play(
