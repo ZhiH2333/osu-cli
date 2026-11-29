@@ -528,14 +528,45 @@ pub fn draw_play(canvas: &mut PixelCanvas, args: &DrawPlayArgs<'_>) -> String {
     }
 
     if args.paused {
-        let cx = cols / 2;
-        let my = rows / 2 - 2;
-        canvas.put_text(cx - 3, my - 2, "PAUSED", WHITE);
-        let items = ["Resume", "Retry", "Quit"];
-        for (i, item) in items.iter().enumerate() {
+        let panel_w = 30.min(cols - 4).max(18);
+        let panel_h = 14.min(rows - 2).max(10);
+        let px0 = (cols - panel_w) / 2;
+        let py0 = (rows - panel_h) / 2;
+        let px1 = px0 + panel_w - 1;
+        let py1 = py0 + panel_h - 1;
+        // Dim scrim (cell fill) then card.
+        canvas.fill_cells(0, 0, cols - 1, rows - 1, Rgb::new(10, 10, 14));
+        canvas.fill_round_rect_cells(px0, py0, px1, py1, 1, Rgb::new(28, 28, 38));
+        let title = "PAUSED";
+        canvas.put_text(px0 + (panel_w - title.len() as i32) / 2, py0 + 1, title, WHITE);
+        canvas.put_text(
+            px0 + 2,
+            py0 + 3,
+            "↑/↓  Enter  Esc resume",
+            GRAY,
+        );
+        let items = [
+            ("Resume", Rgb::new(80, 200, 120)),
+            ("Retry", Rgb::new(70, 150, 255)),
+            ("Quit", Rgb::new(240, 80, 140)),
+        ];
+        let bw = panel_w - 4;
+        let bx0 = px0 + 2;
+        for (i, (label, color)) in items.iter().enumerate() {
+            let by = py0 + 5 + i as i32 * 3;
             let sel = i == args.pause_sel;
-            let line = format!("{} {item}", if sel { ">" } else { " " });
-            canvas.put_text(cx - 4, my + i as i32, &line, if sel { GOLD } else { GRAY });
+            let fill = if sel {
+                Rgb::new(
+                    color.r.saturating_add(24),
+                    color.g.saturating_add(24),
+                    color.b.saturating_add(24),
+                )
+            } else {
+                *color
+            };
+            canvas.fill_round_rect_cells(bx0, by, bx0 + bw - 1, by + 2, 1, fill);
+            let lx = bx0 + (bw - label.len() as i32) / 2;
+            canvas.put_text(lx, by + 1, label, WHITE);
         }
     }
 
