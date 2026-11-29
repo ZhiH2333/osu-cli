@@ -44,13 +44,23 @@ pub fn lane_color(col: usize, key_count: usize) -> Rgb {
 
 pub fn judge_rgb(j: Judgment) -> Rgb {
     match j {
-        Judgment::Perfect => SKY,
-        Judgment::Great => Rgb::new(0, 228, 48),
+        // MAX rainbow 300 — magenta stand-in when a single color is needed
+        Judgment::Perfect => Rgb::new(255, 90, 220),
+        // 300
+        Judgment::Great => WHITE,
+        // 200
         Judgment::Good => GOLD,
-        Judgment::Bad => Rgb::new(255, 161, 0),
+        // 50
+        Judgment::Bad => SKY,
         Judgment::Miss => Rgb::new(230, 41, 55),
     }
 }
+
+const MAX_RAINBOW: [Rgb; 3] = [
+    Rgb::new(255, 80, 200),
+    Rgb::new(80, 220, 255),
+    Rgb::new(255, 220, 80),
+];
 
 /// Softer, cleaner colors used only for lane lighting.
 fn flash_rgb(j: Judgment) -> Rgb {
@@ -612,7 +622,7 @@ pub fn draw_play(canvas: &mut PixelCanvas, args: &DrawPlayArgs<'_>) -> String {
         GRAY,
     );
 
-    // Judgment label sits just below the big combo digits.
+    // Judgment popup: colored 300 / 200 / 50 (MAX 300 is rainbow).
     if let Some(j) = args.state.last_judgment {
         let jt = j.label();
         let combo_bottom_row = (combo_cy_px + (5 * COMBO_NY) / 2) / 8;
@@ -621,12 +631,20 @@ pub fn draw_play(canvas: &mut PixelCanvas, args: &DrawPlayArgs<'_>) -> String {
         } else {
             combo_cy_px / 8 + 1
         };
-        canvas.put_text(
-            combo_cx - jt.len() as i32 / 2,
-            judgment_row,
-            jt,
-            judge_rgb(j),
-        );
+        let x0 = combo_cx - jt.len() as i32 / 2;
+        if j == Judgment::Perfect {
+            for (i, ch) in jt.chars().enumerate() {
+                let mut buf = [0u8; 4];
+                canvas.put_text(
+                    x0 + i as i32,
+                    judgment_row,
+                    ch.encode_utf8(&mut buf),
+                    MAX_RAINBOW[i % MAX_RAINBOW.len()],
+                );
+            }
+        } else {
+            canvas.put_text(x0, judgment_row, jt, judge_rgb(j));
+        }
     }
 
     for (c, key) in args.keys.iter().enumerate().take(key_count) {
@@ -748,7 +766,7 @@ pub fn draw_result(canvas: &mut PixelCanvas, d: &ResultData<'_>) {
         (Judgment::Miss, d.stats.miss),
     ];
     for (j, n) in tiers {
-        canvas.put_text(rx, ry, &format!("{:<8} {n}", j.label()), judge_rgb(j));
+        canvas.put_text(rx, ry, &format!("{:<4} {n}", j.label()), judge_rgb(j));
         ry += 1;
     }
 

@@ -10,12 +10,13 @@ pub enum Judgment {
 }
 
 impl Judgment {
+    /// osu!mania numeric popup: MAX 300 / 300 / 200 / 50 / MISS.
     pub fn label(self) -> &'static str {
         match self {
-            Self::Perfect => "PERFECT",
-            Self::Great => "GREAT",
-            Self::Good => "GOOD",
-            Self::Bad => "BAD",
+            Self::Perfect => "300",
+            Self::Great => "300",
+            Self::Good => "200",
+            Self::Bad => "50",
             Self::Miss => "MISS",
         }
     }
