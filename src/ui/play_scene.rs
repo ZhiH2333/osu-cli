@@ -13,6 +13,10 @@ use crate::scores::grade_for;
 pub const BASE_APPROACH_MS: f64 = 550.0;
 /// Hit flash duration: fade-in then fade-out (triangle envelope).
 pub const FLASH_DUR_S: f64 = 0.28;
+/// Peak opacity scale — keep flashes soft over the playfield.
+pub const FLASH_INTENSITY: f32 = 0.32;
+/// Spatial curve exponent (>1 = slower ramp near the top, more gradient).
+pub const FLASH_GRADIENT_POWER: f32 = 2.2;
 pub const BG_DIM: f64 = 0.45;
 const COMBO_NY: i32 = 8;
 
@@ -63,7 +67,21 @@ fn grade_rgb(g: &str) -> Rgb {
 #[derive(Clone, Copy)]
 pub struct Flash {
     pub at: Instant,
-    pub judgment: Judgment,
+    /// Judgment color, or [`WHITE`] for empty key presses.
+    pub color: Rgb,
+}
+
+impl Flash {
+    pub fn judgment(at: Instant, j: Judgment) -> Self {
+        Self {
+            at,
+            color: judge_rgb(j),
+        }
+    }
+
+    pub fn empty(at: Instant) -> Self {
+        Self { at, color: WHITE }
+    }
 }
 
 pub struct PlayLayout {
@@ -240,8 +258,8 @@ pub fn draw_play(canvas: &mut PixelCanvas, args: &DrawPlayArgs<'_>) -> String {
     let px_per_ms = layout.judge_px_y as f64 / args.approach_ms.max(1.0);
     let mut kitty_out = String::new();
 
-    // Hit flashes: full-lane gradient from mid playfield → judge line, fade in/out.
-    let flash_y0 = layout.judge_px_y / 2;
+    // Hit flashes: full-lane gradient from top 20% → judge line, soft fade in/out.
+    let flash_y0 = ((layout.judge_px_y as f32) * 0.20).round() as i32;
     let flash_y1 = layout.judge_px_y;
     let flash_span = (flash_y1 - flash_y0).max(1) as f32;
     for c in 0..key_count {
@@ -257,16 +275,17 @@ pub fn draw_play(canvas: &mut PixelCanvas, args: &DrawPlayArgs<'_>) -> String {
         if env <= 0.0 {
             continue;
         }
-        let base = judge_rgb(flash.judgment);
         let cx0 = layout.origin_col + c as i32 * layout.lane_cells;
         let cx1 = cx0 + layout.lane_cells - 1;
         for y in flash_y0..=flash_y1 {
-            let spatial = (y - flash_y0) as f32 / flash_span;
-            let a = spatial * env;
+            let t = (y - flash_y0) as f32 / flash_span;
+            // Power curve stretches the fade: dimmer near the top, stronger at the bottom.
+            let spatial = t.powf(FLASH_GRADIENT_POWER);
+            let a = spatial * env * FLASH_INTENSITY;
             if a <= 0.001 {
                 continue;
             }
-            canvas.fill_rect(cx0, y, cx1, y, fade_to_bg(base, a));
+            canvas.fill_rect(cx0, y, cx1, y, fade_to_bg(flash.color, a));
         }
     }
 

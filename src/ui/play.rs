@@ -262,10 +262,7 @@ fn play_once(
                     hit = true;
                     let col = ev.column as usize;
                     if col < flashes.len() {
-                        flashes[col] = Some(Flash {
-                            at: frame_start,
-                            judgment: ev.judgment,
-                        });
+                        flashes[col] = Some(Flash::judgment(frame_start, ev.judgment));
                     }
                 }
             }
@@ -382,23 +379,29 @@ fn play_once(
                 let t = clock.time_ms();
                 match key.kind {
                     KeyEventKind::Press => {
-                        if let Some(ev) = state.key_down(col, t) {
-                            if ev.is_hit {
-                                flashes[col as usize] = Some(Flash {
-                                    at: Instant::now(),
-                                    judgment: ev.judgment,
-                                });
+                        let was_up = !state
+                            .keys_down
+                            .get(col as usize)
+                            .copied()
+                            .unwrap_or(true);
+                        match state.key_down(col, t) {
+                            Some(ev) if ev.is_hit => {
+                                flashes[col as usize] =
+                                    Some(Flash::judgment(Instant::now(), ev.judgment));
                                 hitsound.play(&audio);
                             }
+                            None if was_up => {
+                                // Empty press: white lane flash, no hitsound.
+                                flashes[col as usize] = Some(Flash::empty(Instant::now()));
+                            }
+                            _ => {}
                         }
                     }
                     KeyEventKind::Release => {
                         if let Some(ev) = state.key_up(col, t) {
                             if ev.is_hit {
-                                flashes[col as usize] = Some(Flash {
-                                    at: Instant::now(),
-                                    judgment: ev.judgment,
-                                });
+                                flashes[col as usize] =
+                                    Some(Flash::judgment(Instant::now(), ev.judgment));
                                 hitsound.play(&audio);
                             }
                         }
