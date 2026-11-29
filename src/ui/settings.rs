@@ -1,4 +1,4 @@
-//! In-TUI settings: offset, 4K keys, include_lazer.
+//! In-TUI settings: offset, keys, visuals, volumes.
 
 use crossterm::event::{self, Event, KeyCode, KeyEventKind};
 use ratatui::layout::{Constraint, Direction, Layout};
@@ -20,7 +20,7 @@ pub fn run_settings(
         terminal.draw(|frame| {
             let chunks = Layout::default()
                 .direction(Direction::Vertical)
-                .constraints([Constraint::Min(10), Constraint::Length(2)])
+                .constraints([Constraint::Min(14), Constraint::Length(2)])
                 .split(frame.area());
 
             let keys = format!(
@@ -44,6 +44,26 @@ pub fn run_settings(
                 Line::from(format!(
                     "         lazer_dir: {}",
                     config.lazer_dir.display()
+                )),
+                Line::from(format!(
+                    "[, .]    scroll_speed: {:.1}   (approach 550/speed)",
+                    config.scroll_speed
+                )),
+                Line::from(format!(
+                    "[N]      note_shape: {}",
+                    config.note_shape.label()
+                )),
+                Line::from(format!(
+                    "[- =]    note_scale: {:.1}",
+                    config.note_scale
+                )),
+                Line::from(format!(
+                    "[E/R]    effect_volume: {:.2}",
+                    config.effect_volume
+                )),
+                Line::from(format!(
+                    "[T/Y]    music_volume: {:.2}",
+                    config.music_volume
                 )),
                 Line::from(""),
                 Line::from("Esc  save & back"),
@@ -84,6 +104,7 @@ pub fn run_settings(
 
         match key.code {
             KeyCode::Esc => {
+                config.clamp_play_visuals();
                 let _ = config.save();
                 return Ok(());
             }
@@ -109,6 +130,33 @@ pub fn run_settings(
             KeyCode::Char('4') => binding = Some(3),
             KeyCode::Char('l') | KeyCode::Char('L') => {
                 config.include_lazer = !config.include_lazer;
+            }
+            KeyCode::Char(',') => {
+                config.scroll_speed = (config.scroll_speed - 0.1).clamp(0.5, 4.0);
+            }
+            KeyCode::Char('.') => {
+                config.scroll_speed = (config.scroll_speed + 0.1).clamp(0.5, 4.0);
+            }
+            KeyCode::Char('n') | KeyCode::Char('N') => {
+                config.note_shape = config.note_shape.next();
+            }
+            KeyCode::Char('-') | KeyCode::Char('_') => {
+                config.note_scale = (config.note_scale - 0.1).clamp(0.5, 3.0);
+            }
+            KeyCode::Char('=') | KeyCode::Char('+') => {
+                config.note_scale = (config.note_scale + 0.1).clamp(0.5, 3.0);
+            }
+            KeyCode::Char('e') | KeyCode::Char('E') => {
+                config.effect_volume = (config.effect_volume - 0.05).clamp(0.0, 1.0);
+            }
+            KeyCode::Char('r') | KeyCode::Char('R') => {
+                config.effect_volume = (config.effect_volume + 0.05).clamp(0.0, 1.0);
+            }
+            KeyCode::Char('t') | KeyCode::Char('T') => {
+                config.music_volume = (config.music_volume - 0.05).clamp(0.0, 1.0);
+            }
+            KeyCode::Char('y') | KeyCode::Char('Y') => {
+                config.music_volume = (config.music_volume + 0.05).clamp(0.0, 1.0);
             }
             _ => {}
         }
