@@ -13,14 +13,17 @@ use crate::scores::grade_for;
 pub const BASE_APPROACH_MS: f64 = 550.0;
 /// Hit flash duration: fade-out only (no fade-in “bounce”).
 pub const FLASH_DUR_S: f64 = 0.20;
-/// Peak opacity scale — keep flashes soft over the playfield.
-pub const FLASH_INTENSITY: f32 = 0.32;
-/// Spatial curve exponent (>1 = slower ramp near the top, more gradient).
-pub const FLASH_GRADIENT_POWER: f32 = 2.2;
+/// Peak opacity scale for refined lighting.
+pub const FLASH_INTENSITY: f32 = 0.48;
+/// Spatial curve after smoothstep (>1 = still bottom-weighted).
+pub const FLASH_SPATIAL_POWER: f32 = 1.6;
 /// Flash height as a fraction of playfield height above the judge line.
 pub const FLASH_HEIGHT_FRAC: f32 = 0.12;
 pub const BG_DIM: f64 = 0.45;
 const COMBO_NY: i32 = 8;
+const FLASH_BG: Rgb = Rgb::new(18, 24, 30);
+const FLASH_HIGHLIGHT: Rgb = Rgb::new(248, 252, 255);
+const FLASH_EMPTY: Rgb = Rgb::new(220, 228, 240);
 
 pub const WHITE: Rgb = Rgb::new(235, 235, 235);
 pub const GRAY: Rgb = Rgb::new(130, 130, 130);
@@ -49,12 +52,51 @@ pub fn judge_rgb(j: Judgment) -> Rgb {
     }
 }
 
+/// Softer, cleaner colors used only for lane lighting.
+fn flash_rgb(j: Judgment) -> Rgb {
+    match j {
+        Judgment::Perfect => Rgb::new(120, 210, 255),
+        Judgment::Great => Rgb::new(80, 235, 140),
+        Judgment::Good => Rgb::new(255, 220, 90),
+        Judgment::Bad => Rgb::new(255, 170, 80),
+        Judgment::Miss => Rgb::new(230, 41, 55),
+    }
+}
+
 pub fn fade_to_bg(c: Rgb, a: f32) -> Rgb {
+    mix_rgb(FLASH_BG, c, a)
+}
+
+fn mix_rgb(a: Rgb, b: Rgb, t: f32) -> Rgb {
+    let t = t.clamp(0.0, 1.0);
     Rgb::new(
-        (18.0 + (f32::from(c.r) - 18.0) * a) as u8,
-        (24.0 + (f32::from(c.g) - 24.0) * a) as u8,
-        (30.0 + (f32::from(c.b) - 30.0) * a) as u8,
+        (f32::from(a.r) + (f32::from(b.r) - f32::from(a.r)) * t).round() as u8,
+        (f32::from(a.g) + (f32::from(b.g) - f32::from(a.g)) * t).round() as u8,
+        (f32::from(a.b) + (f32::from(b.b) - f32::from(a.b)) * t).round() as u8,
     )
+}
+
+fn soft_tint(base: Rgb) -> Rgb {
+    // Lift toward a pale version of the flash color for the top of the gradient.
+    mix_rgb(FLASH_BG, base, 0.35)
+}
+
+fn smoothstep(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Compose one flash pixel: soft top → solid mid → slight white core at bottom.
+fn flash_pixel(base: Rgb, t: f32, env: f32) -> Rgb {
+    let ease = smoothstep(t);
+    let spatial = ease.powf(FLASH_SPATIAL_POWER);
+    let mut color = mix_rgb(soft_tint(base), base, spatial);
+    if t > 0.65 {
+        let hi = ((t - 0.65) / 0.35).clamp(0.0, 1.0);
+        color = mix_rgb(color, FLASH_HIGHLIGHT, smoothstep(hi) * 0.45 * spatial);
+    }
+    let alpha = (spatial * env * FLASH_INTENSITY).clamp(0.0, 1.0);
+    fade_to_bg(color, alpha)
 }
 
 fn grade_rgb(g: &str) -> Rgb {
@@ -82,11 +124,11 @@ impl FlashBoard {
     }
 
     pub fn trigger_judgment(&mut self, column: usize, j: Judgment, now: Instant) {
-        self.trigger(column, judge_rgb(j), now);
+        self.trigger(column, flash_rgb(j), now);
     }
 
     pub fn trigger_empty(&mut self, column: usize, now: Instant) {
-        self.trigger(column, WHITE, now);
+        self.trigger(column, FLASH_EMPTY, now);
     }
 
     fn trigger(&mut self, column: usize, color: Rgb, now: Instant) {
@@ -302,9 +344,9 @@ pub fn draw_play(canvas: &mut PixelCanvas, args: &DrawPlayArgs<'_>) -> String {
     if let Some(started) = args.flashes.started() {
         let dt = args.frame_now.duration_since(started).as_secs_f64();
         if (0.0..FLASH_DUR_S).contains(&dt) {
-            // Linear fade-out shared by every lit lane.
-            let env = (1.0 - dt / FLASH_DUR_S) as f32;
-            if env > 0.0 {
+            // Ease-out fade shared by every lit lane.
+            let env = 1.0 - smoothstep((dt / FLASH_DUR_S) as f32);
+            if env > 0.001 {
                 for c in 0..key_count {
                     let Some(color) = args.flashes.color(c) else {
                         continue;
@@ -313,9 +355,7 @@ pub fn draw_play(canvas: &mut PixelCanvas, args: &DrawPlayArgs<'_>) -> String {
                     let cx1 = cx0 + layout.lane_cells - 1;
                     for y in flash_y0..=flash_y1 {
                         let t = (y - flash_y0) as f32 / flash_span;
-                        let spatial = t.powf(FLASH_GRADIENT_POWER);
-                        let a = spatial * env * FLASH_INTENSITY;
-                        canvas.fill_rect(cx0, y, cx1, y, fade_to_bg(color, a));
+                        canvas.fill_rect(cx0, y, cx1, y, flash_pixel(color, t, env));
                     }
                 }
             }
