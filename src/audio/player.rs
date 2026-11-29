@@ -16,6 +16,8 @@ pub enum AudioError {
     Decode(String),
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
+    #[error("seek error: {0}")]
+    Seek(String),
 }
 
 /// Owns the device sink and player for the play session.
@@ -24,6 +26,8 @@ pub struct AudioPlayer {
     player: Player,
     /// Estimated OS buffer latency in milliseconds.
     pub output_latency_ms: i32,
+    /// Silence prepended before the decoded stream (ms).
+    lead_in_ms: i32,
 }
 
 impl AudioPlayer {
@@ -56,6 +60,7 @@ impl AudioPlayer {
             _handle: handle,
             player,
             output_latency_ms,
+            lead_in_ms: lead_in_ms.max(0),
         })
     }
 
@@ -63,11 +68,40 @@ impl AudioPlayer {
         self.player.play();
     }
 
+    pub fn pause(&self) {
+        self.player.pause();
+    }
+
+    pub fn resume(&self) {
+        self.player.play();
+    }
+
     pub fn stop(&self) {
         self.player.stop();
     }
 
+    pub fn set_volume(&self, volume: f32) {
+        self.player.set_volume(volume.clamp(0.0, 1.0));
+    }
+
+    pub fn volume(&self) -> f32 {
+        self.player.volume()
+    }
+
+    /// Seek to a chart-time position (ms), accounting for prepended lead-in silence.
+    /// `latency_ms` advances the audio slightly so heard audio matches the clock.
+    pub fn seek_chart_ms(&self, chart_ms: i32, latency_ms: i32) -> Result<(), AudioError> {
+        let pos_ms = (chart_ms + self.lead_in_ms + latency_ms).max(0) as u64;
+        self.player
+            .try_seek(Duration::from_millis(pos_ms))
+            .map_err(|e| AudioError::Seek(e.to_string()))
+    }
+
     pub fn is_empty(&self) -> bool {
         self.player.empty()
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.player.is_paused()
     }
 }
