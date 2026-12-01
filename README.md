@@ -50,16 +50,38 @@ Config file: `~/Library/Application Support/mania-cli/config.json` (macOS).
 
 ## Main menu (`mania-cli play`)
 
-Lazer-inspired hub:
+Keyboard-first hub (mouse still works as secondary):
 
 | Key | Action |
 |-----|--------|
-| `P` / Enter | Solo → song select |
+| `↑` / `↓` · Enter | Move / confirm |
+| `P` | Solo → song select |
 | `L` | Copy Lazer → `library/Lazer/` |
-| `O` | Settings (offset, 4K keys, include_lazer) |
+| `O` | Settings |
 | Esc | Exit |
 
-Song select: Esc returns to the main menu. Detail panel shows OD / notes / audio / source.
+### Song select
+
+| Key | Action |
+|-----|--------|
+| `↑` / `↓` · PgUp/Dn · Home/End | Navigate list |
+| Enter | Expand set / play |
+| `/` · `Ctrl+F` | Search (Esc exits search) |
+| `S` · `Tab` | Cycle sort |
+| `G` | Toggle group |
+| `R` | Random map |
+| `O` | Settings |
+| Esc | Exit search → clear query → back |
+
+### Settings
+
+| Key | Action |
+|-----|--------|
+| `1`–`4` | Category (General / Input / Gameplay / Audio) |
+| `↑` / `↓` | Move focus |
+| `←` / `→` · `[` / `]` | Adjust slider (or switch category) |
+| Space / Enter | Toggle / rebind / cycle shape |
+| Esc | Save & close |
 
 ## Controls (gameplay)
 
@@ -69,7 +91,9 @@ Song select: Esc returns to the main menu. Detail panel shows OD / notes / audio
 | `w d space k p` | 5K |
 | `s w d k p ;` | 6K |
 | `s w d space k p ;` | 7K |
-| Esc | Quit play |
+| Esc | Pause |
+| `` ` `` | Retry |
+| `3` / `4` | Scroll speed − / + |
 
 ## Lazer audio (precise)
 

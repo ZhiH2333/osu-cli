@@ -1,4 +1,4 @@
-//! Song select: left detail + right set carousel + bottom bar.
+//! Song select: left detail + right set list + footer hints.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -13,9 +13,7 @@ use crate::ui::cover::CoverCache;
 use super::input::ShellEvent;
 use super::palette;
 use super::preview::PreviewPlayer;
-use super::widgets::{
-    draw_button, draw_label, draw_panel, truncate, HitId, HitMap, Rect,
-};
+use super::widgets::{draw_label, draw_panel, truncate, HitId, HitMap, Rect};
 
 const COVER_DEBOUNCE: Duration = Duration::from_millis(120);
 const PREVIEW_DEBOUNCE: Duration = Duration::from_millis(350);
@@ -26,7 +24,6 @@ pub enum SelectNav {
     Back,
     Play(usize),
     OpenSettings,
-    ToastMods,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -231,7 +228,7 @@ impl SelectScene {
         canvas.fill_cells(0, 0, cols - 1, rows - 1, palette::BG);
         self.tick_preview(entries, music_volume);
 
-        let bottom_h = 4;
+        let bottom_h = 1;
         let top_h = rows - bottom_h;
         let left_w = (cols * 42 / 100).clamp(24, cols / 2);
         let left = Rect::new(0, 0, left_w, top_h);
@@ -240,7 +237,7 @@ impl SelectScene {
 
         self.draw_left(canvas, left, entries, scores);
         self.draw_right(canvas, hits, right);
-        self.draw_bottom(canvas, hits, bottom);
+        self.draw_bottom(canvas, bottom);
 
         if let Some((msg, at)) = &self.toast {
             if at.elapsed() < Duration::from_secs(2) {
@@ -275,7 +272,7 @@ impl SelectScene {
             }
         }
 
-        let cover_h = ((inner.h * 2) / 5).clamp(12, 22);
+        let cover_h = ((inner.h * 1) / 4).clamp(6, 10);
         let cover_area = Rect::new(inner.x, inner.y, inner.w, cover_h);
         draw_panel(canvas, cover_area, 1, palette::BG_CARD);
         self.kitty_extra.clear();
@@ -382,21 +379,15 @@ impl SelectScene {
             palette::TEXT_DIM,
         );
         y += 2;
-        // osu!-style star rating badge
-        let pill = format!("{:.2}★  {}  mapped by {}", e.stars, e.version, e.creator);
-        let pill_w = inner.w.min(pill.chars().count() as i32 + 2).max(4);
-        draw_panel(
-            canvas,
-            Rect::new(inner.x, y, pill_w, 1),
-            0,
-            palette::star_rgb(e.stars),
-        );
         draw_label(
             canvas,
-            inner.x + 1,
+            inner.x,
             y,
-            &truncate(&pill, (pill_w - 2).max(0) as usize),
-            palette::TEXT_ON_LIGHT,
+            &truncate(
+                &format!("{:.2}★  {}  by {}", e.stars, e.version, e.creator),
+                inner.w as usize,
+            ),
+            palette::ACCENT,
         );
         y += 2;
         let taps = e.note_count.saturating_sub(e.hold_count);
@@ -477,31 +468,29 @@ impl SelectScene {
         hits.push(HitId::SelectSearch, search);
 
         let group_label = match self.group {
-            SetGroup::All => "Group: All",
-            SetGroup::Artist => "Group: Artist",
+            SetGroup::All => "All",
+            SetGroup::Artist => "Artist",
         };
-        draw_button(
+        let sort_rect = Rect::new(inner.x, inner.y + 3, 18, 1);
+        let group_rect = Rect::new(inner.x + 19, inner.y + 3, 16, 1);
+        draw_label(
             canvas,
-            hits,
-            HitId::SelectSort,
-            Rect::new(inner.x, inner.y + 3, 16, 2),
-            self.sort.label(),
-            palette::BG_CARD,
-            palette::TEXT,
-            false,
+            sort_rect.x,
+            sort_rect.y,
+            &format!("S {}", self.sort.label()),
+            palette::TEXT_DIM,
         );
-        draw_button(
+        draw_label(
             canvas,
-            hits,
-            HitId::SelectGroup,
-            Rect::new(inner.x + 17, inner.y + 3, 16, 2),
-            group_label,
-            palette::BG_CARD,
-            palette::TEXT,
-            false,
+            group_rect.x,
+            group_rect.y,
+            &format!("G {group_label}"),
+            palette::TEXT_DIM,
         );
+        hits.push(HitId::SelectSort, sort_rect);
+        hits.push(HitId::SelectGroup, group_rect);
 
-        let list_y0 = inner.y + 6;
+        let list_y0 = inner.y + 5;
         let list_h = (inner.y1() - list_y0 + 1).max(1);
         self.list_visible = list_h;
         let visible = list_h as usize;
@@ -560,23 +549,19 @@ impl SelectScene {
                     hits.push(HitId::SelectRow(row_i as u32), rect);
                 }
                 RowKind::Diff => {
-                    let bg = if selected {
-                        palette::BG_DIFF_SEL
-                    } else {
-                        palette::BG_DIFF
-                    };
-                    draw_panel(canvas, rect, 0, bg);
-                    let fg = if selected {
-                        palette::TEXT
-                    } else {
-                        palette::GREEN
-                    };
+                    if selected {
+                        draw_panel(canvas, rect, 0, palette::BG_CARD_SEL);
+                    }
                     draw_label(
                         canvas,
                         rect.x + 2,
                         y,
                         &truncate(&row.label, (rect.w - 3) as usize),
-                        fg,
+                        if selected {
+                            palette::TEXT
+                        } else {
+                            palette::TEXT_DIM
+                        },
                     );
                     hits.push(HitId::SelectDiff(row_i as u32), rect);
                 }
@@ -584,22 +569,17 @@ impl SelectScene {
         }
     }
 
-    fn draw_bottom(&self, canvas: &mut PixelCanvas, hits: &mut HitMap, area: Rect) {
-        draw_panel(canvas, area, 0, palette::BG);
-        let gap = 2;
-        let bw = ((area.w - gap * 5) / 4).max(8);
-        let labels = [
-            (HitId::SelectBack, "Back", palette::PINK),
-            (HitId::SelectMods, "Mods", palette::GREEN),
-            (HitId::SelectRandom, "Random", palette::BLUE),
-            (HitId::SelectOptions, "Options", palette::PURPLE),
-        ];
-        let mut x = area.x + gap;
-        for (id, label, color) in labels {
-            let rect = Rect::new(x, area.y + 1, bw, area.h.saturating_sub(2).max(2));
-            draw_button(canvas, hits, id, rect, label, color, palette::TEXT, false);
-            x += bw + gap;
-        }
+    fn draw_bottom(&self, canvas: &mut PixelCanvas, area: Rect) {
+        draw_label(
+            canvas,
+            area.x + 1,
+            area.y,
+            &truncate(
+                "Esc Back · / Search · S Sort · G Group · R Random · O Options · ↑↓ Enter",
+                area.w.saturating_sub(1) as usize,
+            ),
+            palette::TEXT_DIM,
+        );
     }
 
     fn scroll_max(&self) -> i32 {
@@ -763,8 +743,7 @@ impl SelectScene {
                 SelectNav::None
             }
             KeyCode::Backspace => {
-                if self.search_focus || !self.query.is_empty() {
-                    self.search_focus = true;
+                if self.search_focus {
                     self.query.pop();
                     self.rebuild(entries);
                     self.cursor = 0;
@@ -773,13 +752,15 @@ impl SelectScene {
                 }
                 SelectNav::None
             }
+            KeyCode::Tab if !self.search_focus => {
+                self.cycle_sort(entries);
+                SelectNav::None
+            }
             KeyCode::Char('/') if !self.search_focus => {
                 self.search_focus = true;
                 SelectNav::None
             }
-            KeyCode::Char(ch) => {
-                // Always allow typing into search (focus on first char).
-                self.search_focus = true;
+            KeyCode::Char(ch) if self.search_focus => {
                 if !ch.is_control() {
                     self.query.push(ch);
                     self.rebuild(entries);
@@ -789,8 +770,39 @@ impl SelectScene {
                 }
                 SelectNav::None
             }
+            KeyCode::Char('s') | KeyCode::Char('S') if !self.search_focus => {
+                self.cycle_sort(entries);
+                SelectNav::None
+            }
+            KeyCode::Char('g') | KeyCode::Char('G') if !self.search_focus => {
+                self.cycle_group(entries);
+                SelectNav::None
+            }
+            KeyCode::Char('r') | KeyCode::Char('R') if !self.search_focus => {
+                self.random_play(entries)
+            }
+            KeyCode::Char('o') | KeyCode::Char('O') if !self.search_focus => {
+                SelectNav::OpenSettings
+            }
             _ => SelectNav::None,
         }
+    }
+
+    fn cycle_sort(&mut self, entries: &[BeatmapEntry]) {
+        self.search_focus = false;
+        self.sort = self.sort.next();
+        self.rebuild(entries);
+        self.last_move = Instant::now();
+    }
+
+    fn cycle_group(&mut self, entries: &[BeatmapEntry]) {
+        self.search_focus = false;
+        self.group = match self.group {
+            SetGroup::All => SetGroup::Artist,
+            SetGroup::Artist => SetGroup::All,
+        };
+        self.rebuild(entries);
+        self.last_move = Instant::now();
     }
 
     fn skip_headers(&mut self, dir: i32) {
@@ -819,30 +831,16 @@ impl SelectScene {
         entries: &[BeatmapEntry],
     ) -> SelectNav {
         match hits.hit(cx, cy) {
-            Some(HitId::SelectBack) => SelectNav::Back,
-            Some(HitId::SelectMods) => {
-                self.toast = Some(("Mods — not available yet".into(), Instant::now()));
-                SelectNav::ToastMods
-            }
-            Some(HitId::SelectRandom) => self.random_play(entries),
-            Some(HitId::SelectOptions) => SelectNav::OpenSettings,
             Some(HitId::SelectSearch) => {
                 self.search_focus = true;
                 SelectNav::None
             }
             Some(HitId::SelectSort) => {
-                self.search_focus = false;
-                self.sort = self.sort.next();
-                self.rebuild(entries);
+                self.cycle_sort(entries);
                 SelectNav::None
             }
             Some(HitId::SelectGroup) => {
-                self.search_focus = false;
-                self.group = match self.group {
-                    SetGroup::All => SetGroup::Artist,
-                    SetGroup::Artist => SetGroup::All,
-                };
-                self.rebuild(entries);
+                self.cycle_group(entries);
                 SelectNav::None
             }
             Some(HitId::SelectRow(_)) | Some(HitId::SelectDiff(_)) => {

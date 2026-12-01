@@ -11,10 +11,6 @@ pub enum HitId {
     MenuSettings,
     MenuExit,
     CopyDismiss,
-    SelectBack,
-    SelectMods,
-    SelectRandom,
-    SelectOptions,
     SelectSort,
     SelectGroup,
     SelectSearch,
@@ -133,6 +129,36 @@ pub fn draw_button(
     hits.push(id, rect);
 }
 
+/// Selectable list item: selected = `BG_CARD_SEL` + leading `>`.
+/// `rect.h` may be >1 for a larger mouse hit target; label is vertically centered.
+pub fn draw_list_row(
+    canvas: &mut PixelCanvas,
+    hits: &mut HitMap,
+    id: HitId,
+    rect: Rect,
+    label: &str,
+    selected: bool,
+) {
+    if selected {
+        draw_panel(canvas, rect, 0, palette::BG_CARD_SEL);
+    }
+    let prefix = if selected { "> " } else { "  " };
+    let max = (rect.w as usize).saturating_sub(prefix.len()).max(1);
+    let shown = format!("{prefix}{}", truncate(label, max));
+    let ly = rect.y + (rect.h / 2).max(0);
+    canvas.put_text(
+        rect.x,
+        ly,
+        &truncate(&shown, rect.w.max(1) as usize),
+        if selected {
+            palette::TEXT
+        } else {
+            palette::TEXT_DIM
+        },
+    );
+    hits.push(id, rect);
+}
+
 pub fn draw_label(canvas: &mut PixelCanvas, x: i32, y: i32, text: &str, color: Rgb) {
     canvas.put_text(x, y, text, color);
 }
@@ -183,7 +209,7 @@ pub fn draw_toggle(
     rect: Rect,
     on: bool,
 ) {
-    let fill = if on { palette::PURPLE } else { palette::BG_CARD };
+    let fill = if on { palette::ACCENT } else { palette::BG_CARD };
     draw_panel(canvas, rect, 1, fill);
     let knob_w = (rect.w / 2).max(2);
     let kx0 = if on { rect.x1() - knob_w + 1 } else { rect.x };

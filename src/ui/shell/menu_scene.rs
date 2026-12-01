@@ -4,7 +4,7 @@ use crate::render::PixelCanvas;
 
 use super::input::ShellEvent;
 use super::palette;
-use super::widgets::{draw_button, draw_label, draw_panel, HitId, HitMap, Rect};
+use super::widgets::{draw_label, draw_list_row, draw_panel, HitId, HitMap, Rect};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuAction {
@@ -40,38 +40,32 @@ impl MenuScene {
         draw_label(canvas, tgx.max(0), rows / 5 + 2, tag, palette::TEXT_DIM);
 
         let items = [
-            (HitId::MenuSolo, "Solo", palette::PINK),
-            (HitId::MenuCopyLazer, "Copy Lazer", palette::GREEN),
-            (HitId::MenuSettings, "Settings", palette::PURPLE),
-            (HitId::MenuExit, "Exit", palette::BG_CARD),
+            (HitId::MenuSolo, "Solo"),
+            (HitId::MenuCopyLazer, "Copy Lazer"),
+            (HitId::MenuSettings, "Settings"),
+            (HitId::MenuExit, "Exit"),
         ];
         let bw = (cols * 2 / 5).clamp(18, 36);
         let bx = (cols - bw) / 2;
+        let row_h = 2;
         let mut by = rows / 5 + 5;
-        for (i, (id, label, color)) in items.iter().enumerate() {
-            let rect = Rect::new(bx, by, bw, 3);
-            draw_button(
+        for (i, (id, label)) in items.iter().enumerate() {
+            draw_list_row(
                 canvas,
                 hits,
                 *id,
-                rect,
+                Rect::new(bx, by, bw, row_h),
                 label,
-                *color,
-                if *id == HitId::MenuExit {
-                    palette::TEXT
-                } else {
-                    palette::TEXT
-                },
                 self.cursor == i,
             );
-            by += 4;
+            by += row_h + 1;
         }
 
         draw_label(
             canvas,
             2,
             rows - 2,
-            "↑/↓ Enter · click/touch",
+            "↑↓ Enter · P Solo · L Copy · O Settings · Esc Quit",
             palette::TEXT_DIM,
         );
     }
@@ -171,7 +165,7 @@ impl CopyLazerScene {
         }
 
         let footer = if self.done {
-            "Enter / Esc / click  back"
+            "Enter / Esc  back"
         } else {
             "working…"
         };
