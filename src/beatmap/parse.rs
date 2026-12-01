@@ -32,6 +32,9 @@ pub fn column_from_x(x: i32, key_count: u8) -> u8 {
 }
 
 pub fn parse_osu_str(content: &str) -> Result<Beatmap, ParseError> {
+    // Strip UTF-8 BOM so the first line/keys parse cleanly.
+    let content = content.strip_prefix('\u{feff}').unwrap_or(content);
+
     let mut title = String::new();
     let mut title_unicode = String::new();
     let mut artist = String::new();
@@ -54,57 +57,57 @@ pub fn parse_osu_str(content: &str) -> Result<Beatmap, ParseError> {
     let mut hit_lines: Vec<String> = Vec::new();
 
     for raw in content.lines() {
-        let line = raw.trim();
+        let line = raw.trim().trim_start_matches('\u{feff}');
         if line.is_empty() || line.starts_with("//") {
             continue;
         }
         if line.starts_with('[') && line.ends_with(']') {
-            section = line.to_string();
+            section = line.to_ascii_lowercase();
             continue;
         }
 
         match section.as_str() {
-            "[General]" => {
+            "[general]" => {
                 if let Some((k, v)) = split_kv(line) {
-                    match k {
-                        "AudioFilename" => audio_filename = v.to_string(),
-                        "Mode" => mode = v.parse().ok(),
-                        "AudioLeadIn" => audio_lead_in = v.parse().unwrap_or(0),
-                        "Countdown" => {
+                    match k.to_ascii_lowercase().as_str() {
+                        "audiofilename" => audio_filename = v.to_string(),
+                        "mode" => mode = v.parse().ok(),
+                        "audioleadin" => audio_lead_in = v.parse().unwrap_or(0),
+                        "countdown" => {
                             countdown = v.parse::<u8>().unwrap_or(1).min(3);
                         }
-                        "PreviewTime" => preview_time = v.parse().unwrap_or(-1),
+                        "previewtime" => preview_time = v.parse().unwrap_or(-1),
                         _ => {}
                     }
                 }
             }
-            "[Metadata]" => {
+            "[metadata]" => {
                 if let Some((k, v)) = split_kv(line) {
-                    match k {
-                        "Title" => title = v.to_string(),
-                        "TitleUnicode" => title_unicode = v.to_string(),
-                        "Artist" => artist = v.to_string(),
-                        "ArtistUnicode" => artist_unicode = v.to_string(),
-                        "Version" => version = v.to_string(),
-                        "Creator" => creator = v.to_string(),
-                        "BeatmapSetID" => beatmap_set_id = v.parse().ok(),
+                    match k.to_ascii_lowercase().as_str() {
+                        "title" => title = v.to_string(),
+                        "titleunicode" => title_unicode = v.to_string(),
+                        "artist" => artist = v.to_string(),
+                        "artistunicode" => artist_unicode = v.to_string(),
+                        "version" => version = v.to_string(),
+                        "creator" => creator = v.to_string(),
+                        "beatmapsetid" => beatmap_set_id = v.parse().ok(),
                         _ => {}
                     }
                 }
             }
-            "[Difficulty]" => {
+            "[difficulty]" => {
                 if let Some((k, v)) = split_kv(line) {
-                    match k {
-                        "CircleSize" => {
+                    match k.to_ascii_lowercase().as_str() {
+                        "circlesize" => {
                             circle_size = Some(v.parse().unwrap_or(4.0));
                         }
-                        "OverallDifficulty" => {
+                        "overalldifficulty" => {
                             overall_difficulty = v.parse().unwrap_or(5.0);
                         }
-                        "ApproachRate" => {
+                        "approachrate" => {
                             approach_rate = v.parse().ok();
                         }
-                        "SliderMultiplier" => {
+                        "slidermultiplier" => {
                             slider_multiplier = v.parse().unwrap_or(DEFAULT_SLIDER_MULTIPLIER);
                             if !slider_multiplier.is_finite() || slider_multiplier <= 0.0 {
                                 slider_multiplier = DEFAULT_SLIDER_MULTIPLIER;
@@ -114,30 +117,32 @@ pub fn parse_osu_str(content: &str) -> Result<Beatmap, ParseError> {
                     }
                 }
             }
-            "[Events]" => {
+            "[events]" => {
                 if background_filename.is_none() {
                     if let Some(bg) = parse_background_event(line) {
                         background_filename = Some(bg);
                     }
                 }
             }
-            "[TimingPoints]" => {
+            "[timingpoints]" => {
                 if let Some(tp) = parse_timing_point(line) {
                     timing_points.push(tp);
                 }
             }
-            "[HitObjects]" => {
+            "[hitobjects]" => {
                 hit_lines.push(line.to_string());
             }
             _ => {}
         }
     }
 
-    let mode = mode.ok_or(ParseError::MissingField("Mode"))?;
+    // Legacy maps omit Mode; osu! defaults to standard (0).
+    let mode = mode.unwrap_or(0);
     if mode != 0 && mode != 3 {
         return Err(ParseError::UnsupportedMode(mode));
     }
-    let cs = circle_size.ok_or(ParseError::MissingField("CircleSize"))?;
+    // CS defaults to 5 when the difficulty section is incomplete.
+    let cs = circle_size.unwrap_or(5.0);
     if audio_filename.is_empty() {
         return Err(ParseError::MissingField("AudioFilename"));
     }
@@ -166,8 +171,9 @@ pub fn parse_osu_str(content: &str) -> Result<Beatmap, ParseError> {
         (0, Vec::new(), circles)
     };
 
-    let title = coalesce_meta(&title, &title_unicode, "Unknown Title");
-    let artist = coalesce_meta(&artist, &artist_unicode, "Unknown Artist");
+    // Prefer *Unicode fields when present (matches osu! client display).
+    let title = coalesce_meta(&title_unicode, &title, "Unknown Title");
+    let artist = coalesce_meta(&artist_unicode, &artist, "Unknown Artist");
     let version = if version.trim().is_empty() {
         "Normal".to_string()
     } else {
@@ -579,6 +585,16 @@ SliderMultiplier:1.4
     }
 
     #[test]
+    fn unicode_preferred_over_romanized() {
+        let raw = SAMPLE
+            .replace("Artist:Artist", "Artist:Romaji\nArtistUnicode:ユニーク")
+            .replace("Title:Test", "Title:Romaji\nTitleUnicode:テスト");
+        let map = parse_osu_str(&raw).expect("parse");
+        assert_eq!(map.artist, "ユニーク");
+        assert_eq!(map.title, "テスト");
+    }
+
+    #[test]
     fn unicode_and_empty_artist_fallback() {
         let raw = SAMPLE
             .replace("Artist:Artist", "Artist:\nArtistUnicode:ユニーク")
@@ -596,5 +612,20 @@ SliderMultiplier:1.4
         let map = parse_osu_str(&raw).expect("parse");
         assert_eq!(map.artist, "Unknown Artist");
         assert_eq!(map.title, "Unknown Title");
+    }
+
+    #[test]
+    fn bom_and_case_insensitive_keys() {
+        let raw = format!("\u{feff}{}", SAMPLE.replace("Title:Test", "title:BomTest"));
+        let map = parse_osu_str(&raw).expect("parse");
+        assert_eq!(map.title, "BomTest");
+    }
+
+    #[test]
+    fn missing_mode_defaults_to_standard() {
+        let raw = STD_SAMPLE.replace("Mode: 0\n", "");
+        let map = parse_osu_str(&raw).expect("parse");
+        assert_eq!(map.mode, 0);
+        assert!(map.is_standard());
     }
 }

@@ -88,6 +88,8 @@ pub fn entry_from_map(map: Beatmap, osu_path: &Path) -> Option<BeatmapEntry> {
         creator: map.creator,
         mode: map.mode,
         key_count: map.key_count,
+        circle_size: map.circle_size,
+        approach_rate: map.approach_rate,
         overall_difficulty: map.overall_difficulty,
         note_count,
         hold_count,

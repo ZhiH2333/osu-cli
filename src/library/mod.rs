@@ -27,6 +27,9 @@ pub struct BeatmapEntry {
     /// `0` = osu!standard, `3` = osu!mania.
     pub mode: u8,
     pub key_count: u8,
+    /// Raw CircleSize (keys for mania, CS for standard).
+    pub circle_size: f32,
+    pub approach_rate: f32,
     pub overall_difficulty: f32,
     pub note_count: usize,
     pub hold_count: usize,

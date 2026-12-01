@@ -85,6 +85,7 @@ pub fn scan_lazer_mania(store: &LazerStore) -> Vec<BeatmapEntry> {
         let Ok(head) = read_prefix(path, 32) else {
             continue;
         };
+        let head = strip_utf8_bom(&head);
         if !head.starts_with(b"osu file format") {
             continue;
         }
@@ -127,6 +128,8 @@ pub fn scan_lazer_mania(store: &LazerStore) -> Vec<BeatmapEntry> {
                 creator: map.creator,
                 mode: map.mode,
                 key_count: map.key_count,
+                circle_size: map.circle_size,
+                approach_rate: map.approach_rate,
                 overall_difficulty: map.overall_difficulty,
                 note_count,
                 hold_count,
@@ -235,12 +238,19 @@ pub fn resolve_lazer_audio(
         }
     }
     let map = parse_osu_file(osu_path).ok()?;
-    let chart_end = map
-        .notes
-        .iter()
-        .map(|n| n.end_ms.unwrap_or(n.time_ms))
-        .max()
-        .unwrap_or(0);
+    let chart_end = if map.is_standard() {
+        map.circles
+            .iter()
+            .map(|c| c.time_ms)
+            .max()
+            .unwrap_or(0)
+    } else {
+        map.notes
+            .iter()
+            .map(|n| n.end_ms.unwrap_or(n.time_ms))
+            .max()
+            .unwrap_or(0)
+    };
     let mut resolver = RealmAudioResolver::load(&store.realm_path()).ok()?;
     resolver.resolve_for_set(store, &[hash], audio_filename, chart_end)
 }
@@ -620,6 +630,10 @@ fn read_prefix(path: &Path, n: usize) -> io::Result<Vec<u8>> {
     let read = f.read(&mut buf)?;
     buf.truncate(read);
     Ok(buf)
+}
+
+fn strip_utf8_bom(bytes: &[u8]) -> &[u8] {
+    bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes)
 }
 
 #[cfg(test)]
