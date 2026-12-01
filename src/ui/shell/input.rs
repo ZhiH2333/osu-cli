@@ -35,22 +35,34 @@ pub fn poll_events(timeout: Duration) -> std::io::Result<Vec<ShellEvent>> {
         return Ok(out);
     }
     while event::poll(Duration::from_millis(0))? {
-        match event::read()? {
-            Event::Key(k) => {
-                if k.kind == KeyEventKind::Press || k.kind == KeyEventKind::Repeat {
-                    out.push(ShellEvent::Key(k));
-                }
-            }
-            Event::Mouse(m) => {
-                if let Some(e) = map_mouse(m) {
-                    out.push(e);
-                }
-            }
-            Event::Resize(_, _) => out.push(ShellEvent::Resize),
-            _ => {}
+        if let Some(e) = map_event(event::read()?) {
+            out.push(e);
         }
     }
     Ok(out)
+}
+
+/// Discard any pending input (startup / after leaving play).
+pub fn drain_events() -> std::io::Result<()> {
+    while event::poll(Duration::from_millis(0))? {
+        let _ = event::read()?;
+    }
+    Ok(())
+}
+
+fn map_event(ev: Event) -> Option<ShellEvent> {
+    match ev {
+        Event::Key(k) => {
+            if k.kind == KeyEventKind::Press || k.kind == KeyEventKind::Repeat {
+                Some(ShellEvent::Key(k))
+            } else {
+                None
+            }
+        }
+        Event::Mouse(m) => map_mouse(m),
+        Event::Resize(_, _) => Some(ShellEvent::Resize),
+        _ => None,
+    }
 }
 
 fn map_mouse(m: MouseEvent) -> Option<ShellEvent> {

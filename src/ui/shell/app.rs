@@ -1,6 +1,7 @@
 //! PixelCanvas app shell: menu / select / settings / copy-lazer.
 
 use std::io::{stdout, Write};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use crossterm::cursor;
@@ -31,7 +32,13 @@ enum Scene {
 
 enum Overlay {
     None,
-    Settings(SettingsScene),
+    Settings {
+        scene: SettingsScene,
+        /// Library roots when overlay opened — rescan only if these change.
+        include_lazer: bool,
+        lazer_dir: PathBuf,
+        songs_dir: Option<PathBuf>,
+    },
 }
 
 pub fn run_shell(
@@ -47,6 +54,9 @@ pub fn run_shell(
         let mut out = stdout();
         execute!(out, Clear(ClearType::All), cursor::Hide)?;
     }
+    // Drop keys buffered while cargo compiled / terminal switched modes
+    // (e.g. Esc during build would otherwise quit the menu instantly).
+    let _ = input::drain_events();
 
     let mut entries = gather_entries(config)?;
     let mut scene = if start_in_select && !entries.is_empty() {
@@ -84,7 +94,7 @@ pub fn run_shell(
                 kitty_extra = s.take_kitty_extra();
             }
         }
-        if let Overlay::Settings(settings) = &mut overlay {
+        if let Overlay::Settings { scene: settings, .. } = &mut overlay {
             kitty_extra.clear();
             settings.draw(&mut canvas, &mut hits, config);
         }
@@ -140,15 +150,26 @@ pub fn run_shell(
             }
 
             // Settings overlay consumes input
-            if let Overlay::Settings(settings) = &mut overlay {
+            if let Overlay::Settings {
+                scene: settings,
+                include_lazer,
+                lazer_dir,
+                songs_dir,
+            } = &mut overlay
+            {
                 if settings.handle(&ev, &hits, config) {
                     config.clamp_play_visuals();
                     let _ = config.save();
-                    entries = gather_entries(config)?;
-                    overlay = Overlay::None;
-                    if let Scene::Select(s) = &mut scene {
-                        s.rebuild(&entries);
+                    let paths_changed = config.include_lazer != *include_lazer
+                        || config.lazer_dir != *lazer_dir
+                        || config.songs_dir != *songs_dir;
+                    if paths_changed {
+                        entries = gather_entries(config)?;
+                        if let Scene::Select(s) = &mut scene {
+                            s.rebuild(&entries);
+                        }
                     }
+                    overlay = Overlay::None;
                 }
                 continue;
             }
@@ -157,7 +178,11 @@ pub fn run_shell(
                 Scene::Menu(menu) => match menu.handle(&ev, &hits) {
                     MenuAction::Quit => running = false,
                     MenuAction::Solo => {
-                        entries = gather_entries(config)?;
+                        // Reuse cache from startup / last settings or Copy Lazer
+                        // (full lazer scan is ~1–2s and made Solo feel stuck).
+                        if entries.is_empty() {
+                            entries = gather_entries(config)?;
+                        }
                         if !entries.is_empty() {
                             scene = Scene::Select(SelectScene::new(&entries, ""));
                         }
@@ -166,12 +191,18 @@ pub fn run_shell(
                         scene = Scene::CopyLazer(CopyLazerScene::new());
                     }
                     MenuAction::Settings => {
-                        overlay = Overlay::Settings(SettingsScene::default());
+                        overlay = Overlay::Settings {
+                            scene: SettingsScene::default(),
+                            include_lazer: config.include_lazer,
+                            lazer_dir: config.lazer_dir.clone(),
+                            songs_dir: config.songs_dir.clone(),
+                        };
                     }
                     MenuAction::None => {}
                 },
                 Scene::CopyLazer(copy) => {
                     if copy.handle(&ev, &hits) {
+                        entries = gather_entries(config)?;
                         scene = Scene::Menu(MenuScene::default());
                     }
                 }
@@ -186,7 +217,12 @@ pub fn run_shell(
                         SelectNav::OpenSettings => {
                             sel.stop_preview();
                             let _ = stdout().write_all(kitty_image::delete_all().as_bytes());
-                            overlay = Overlay::Settings(SettingsScene::default());
+                            overlay = Overlay::Settings {
+                                scene: SettingsScene::default(),
+                                include_lazer: config.include_lazer,
+                                lazer_dir: config.lazer_dir.clone(),
+                                songs_dir: config.songs_dir.clone(),
+                            };
                         }
                         SelectNav::Play(idx) => {
                             let entry = entries.get(idx).cloned();
@@ -205,6 +241,7 @@ pub fn run_shell(
                                         scores,
                                     );
                                     let _ = input::enable_mouse();
+                                    let _ = input::drain_events();
                                     {
                                         let mut out = stdout();
                                         execute!(out, Clear(ClearType::All), cursor::Hide)?;
@@ -213,7 +250,7 @@ pub fn run_shell(
                                 }
                             }
                         }
-                        SelectNav::ToastMods | SelectNav::None => {}
+                        SelectNav::None => {}
                     }
                 }
             }
