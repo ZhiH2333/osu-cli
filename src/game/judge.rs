@@ -76,6 +76,59 @@ impl HitWindows {
     }
 }
 
+/// osu!standard OD-based hit windows (300 / 100 / 50).
+#[derive(Debug, Clone, Copy)]
+pub struct OdHitWindows {
+    pub window_300: f32,
+    pub window_100: f32,
+    pub window_50: f32,
+}
+
+impl OdHitWindows {
+    pub fn from_od(od: f32) -> Self {
+        let od = od.clamp(0.0, 10.0);
+        Self {
+            window_300: 80.0 - 6.0 * od,
+            window_100: 140.0 - 8.0 * od,
+            window_50: 200.0 - 10.0 * od,
+        }
+    }
+
+    pub fn judge_delta(&self, delta_ms: f32) -> Judgment {
+        let abs = delta_ms.abs();
+        if abs <= self.window_300 {
+            Judgment::Perfect
+        } else if abs <= self.window_100 {
+            // Map std 100 → Good so points() == 100.
+            Judgment::Good
+        } else if abs <= self.window_50 {
+            Judgment::Bad
+        } else {
+            Judgment::Miss
+        }
+    }
+
+    pub fn in_hit_range(&self, delta_ms: f32) -> bool {
+        delta_ms.abs() <= self.window_50
+    }
+
+    pub fn late_miss_after(&self) -> f32 {
+        self.window_50
+    }
+}
+
+impl Judgment {
+    /// Popup label for osu!standard (300 / 100 / 50 / MISS).
+    pub fn std_label(self) -> &'static str {
+        match self {
+            Self::Perfect => "300",
+            Self::Great | Self::Good => "100",
+            Self::Bad => "50",
+            Self::Miss => "MISS",
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -102,5 +155,20 @@ mod tests {
         assert!(w.in_hit_range(125.0));
         assert!(!w.in_hit_range(-126.0));
         assert!(!w.in_hit_range(126.0));
+    }
+
+    #[test]
+    fn od5_windows() {
+        let w = OdHitWindows::from_od(5.0);
+        assert!((w.window_300 - 50.0).abs() < 1e-3);
+        assert!((w.window_100 - 100.0).abs() < 1e-3);
+        assert!((w.window_50 - 150.0).abs() < 1e-3);
+        assert_eq!(w.judge_delta(0.0), Judgment::Perfect);
+        assert_eq!(w.judge_delta(50.0), Judgment::Perfect);
+        assert_eq!(w.judge_delta(51.0), Judgment::Good);
+        assert_eq!(w.judge_delta(100.0), Judgment::Good);
+        assert_eq!(w.judge_delta(101.0), Judgment::Bad);
+        assert_eq!(w.judge_delta(150.0), Judgment::Bad);
+        assert_eq!(w.judge_delta(151.0), Judgment::Miss);
     }
 }

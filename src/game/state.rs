@@ -91,16 +91,21 @@ impl ScoreStats {
         [self.perfect, self.great, self.good, self.bad, self.miss]
     }
 
-    fn record_error(&mut self, signed_err_ms: f64) {
+    pub(crate) fn record_error(&mut self, signed_err_ms: f64) {
+        self.record_error_scaled(signed_err_ms, HIT_WINDOW_MS);
+    }
+
+    pub(crate) fn record_error_scaled(&mut self, signed_err_ms: f64, window_ms: f32) {
         self.signed_err_sum += signed_err_ms;
         self.err_samples += 1;
         let half = HIST_BINS as f64 / 2.0;
-        let bin = ((signed_err_ms / f64::from(HIT_WINDOW_MS) * half).round() as i32) + half as i32;
+        let scale = f64::from(window_ms).max(1.0);
+        let bin = ((signed_err_ms / scale * half).round() as i32) + half as i32;
         let bin = bin.clamp(0, HIST_BINS as i32 - 1) as usize;
         self.hist[bin] += 1;
     }
 
-    fn apply(&mut self, judgment: Judgment) {
+    pub(crate) fn apply(&mut self, judgment: Judgment) {
         match judgment {
             Judgment::Perfect => self.perfect += 1,
             Judgment::Great => self.great += 1,
