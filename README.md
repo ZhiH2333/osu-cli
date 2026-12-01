@@ -1,13 +1,22 @@
 # mania-cli
 
-Terminal osu!mania player for local beatmaps. Scans your import library, optional classic `Songs/` folder, and osu!(lazer) hashed storage.
+Terminal osu!mania player for local beatmaps, plus an **osu!standard circle MVP** (hit circles only). Scans your import library, optional classic `Songs/` folder, and osu!(lazer) hashed storage.
 
 ## Requirements
 
 - Rust 1.85+ (edition 2024)
 - A terminal that supports raw mode / alternate screen
-- Local mania beatmaps with resolvable audio
+- Local mania or standard beatmaps with resolvable audio
 - For precise lazer audio: [.NET SDK 8+](https://dotnet.microsoft.com/download) and a built `lazer-realm-audio` tool (see below)
+
+## osu!standard MVP
+
+Mode 0 maps marked `[std]` in list/select:
+
+- Hit circles with approach rings (CS / AR / OD)
+- Aim with the mouse; click with **Z**, **X**, or **left mouse**
+- Autoplay (`--autoplay` or `A` in song select) — scores not saved
+- Sliders and spinners are skipped (not playable yet)
 
 ## Install / run
 
