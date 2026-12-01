@@ -8,7 +8,8 @@ use super::widgets::{draw_label, draw_list_row, draw_panel, HitId, HitMap, Rect}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuAction {
-    Solo,
+    SoloMania,
+    SoloStandard,
     CopyLazer,
     Settings,
     Quit,
@@ -33,6 +34,14 @@ impl Default for MenuScene {
     }
 }
 
+const MENU_ITEMS: &[(HitId, &str)] = &[
+    (HitId::MenuSoloMania, "osu!mania"),
+    (HitId::MenuSoloStd, "osu!standard"),
+    (HitId::MenuCopyLazer, "Copy Lazer"),
+    (HitId::MenuSettings, "Settings"),
+    (HitId::MenuExit, "Exit"),
+];
+
 impl MenuScene {
     pub fn draw(&self, canvas: &mut PixelCanvas, hits: &mut HitMap) {
         hits.clear();
@@ -43,21 +52,15 @@ impl MenuScene {
         let title = "mania-cli";
         let tx = (cols - title.len() as i32) / 2;
         draw_label(canvas, tx.max(0), rows / 5, title, palette::TEXT);
-        let tag = "local osu!mania";
+        let tag = "local osu! player";
         let tgx = (cols - tag.len() as i32) / 2;
         draw_label(canvas, tgx.max(0), rows / 5 + 2, tag, palette::TEXT_DIM);
 
-        let items = [
-            (HitId::MenuSolo, "Solo"),
-            (HitId::MenuCopyLazer, "Copy Lazer"),
-            (HitId::MenuSettings, "Settings"),
-            (HitId::MenuExit, "Exit"),
-        ];
         let bw = (cols * 2 / 5).clamp(18, 36);
         let bx = (cols - bw) / 2;
         let row_h = 2;
         let mut by = rows / 5 + 5;
-        for (i, (id, label)) in items.iter().enumerate() {
+        for (i, (id, label)) in MENU_ITEMS.iter().enumerate() {
             draw_list_row(
                 canvas,
                 hits,
@@ -73,7 +76,7 @@ impl MenuScene {
             canvas,
             2,
             rows - 2,
-            "↑↓ Enter · P Solo · L Copy · O Settings · Esc Quit",
+            "↑↓ Enter · M Mania · S Standard · L Copy · O Settings · Esc Quit",
             palette::TEXT_DIM,
         );
 
@@ -127,8 +130,11 @@ impl MenuScene {
                     self.open_confirm();
                     MenuAction::None
                 }
-                crossterm::event::KeyCode::Char('p') | crossterm::event::KeyCode::Char('P') => {
-                    MenuAction::Solo
+                crossterm::event::KeyCode::Char('m') | crossterm::event::KeyCode::Char('M') => {
+                    MenuAction::SoloMania
+                }
+                crossterm::event::KeyCode::Char('s') | crossterm::event::KeyCode::Char('S') => {
+                    MenuAction::SoloStandard
                 }
                 crossterm::event::KeyCode::Char('l') | crossterm::event::KeyCode::Char('L') => {
                     MenuAction::CopyLazer
@@ -141,13 +147,13 @@ impl MenuScene {
                     MenuAction::None
                 }
                 crossterm::event::KeyCode::Down => {
-                    if self.cursor < 3 {
+                    if self.cursor + 1 < MENU_ITEMS.len() {
                         self.cursor += 1;
                     }
                     MenuAction::None
                 }
                 crossterm::event::KeyCode::Enter => {
-                    if self.cursor == 3 {
+                    if self.cursor == MENU_ITEMS.len() - 1 {
                         self.open_confirm();
                         MenuAction::None
                     } else {
@@ -157,20 +163,24 @@ impl MenuScene {
                 _ => MenuAction::None,
             },
             ShellEvent::Click { col, row } => match hits.hit(*col as i32, *row as i32) {
-                Some(HitId::MenuSolo) => {
+                Some(HitId::MenuSoloMania) => {
                     self.cursor = 0;
-                    MenuAction::Solo
+                    MenuAction::SoloMania
+                }
+                Some(HitId::MenuSoloStd) => {
+                    self.cursor = 1;
+                    MenuAction::SoloStandard
                 }
                 Some(HitId::MenuCopyLazer) => {
-                    self.cursor = 1;
+                    self.cursor = 2;
                     MenuAction::CopyLazer
                 }
                 Some(HitId::MenuSettings) => {
-                    self.cursor = 2;
+                    self.cursor = 3;
                     MenuAction::Settings
                 }
                 Some(HitId::MenuExit) => {
-                    self.cursor = 3;
+                    self.cursor = 4;
                     self.open_confirm();
                     MenuAction::None
                 }
@@ -234,9 +244,10 @@ impl MenuScene {
 
     fn action_at(&self, i: usize) -> MenuAction {
         match i {
-            0 => MenuAction::Solo,
-            1 => MenuAction::CopyLazer,
-            2 => MenuAction::Settings,
+            0 => MenuAction::SoloMania,
+            1 => MenuAction::SoloStandard,
+            2 => MenuAction::CopyLazer,
+            3 => MenuAction::Settings,
             _ => MenuAction::Quit,
         }
     }

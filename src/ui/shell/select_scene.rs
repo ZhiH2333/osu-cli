@@ -47,6 +47,8 @@ pub struct SelectScene {
     query: String,
     /// When true, typed chars edit the query (click search or press `/`).
     search_focus: bool,
+    /// `Some(0)` = standard only, `Some(3)` = mania only, `None` = all.
+    pub mode_filter: Option<u8>,
     /// Autoplay next play; scores are not recorded.
     pub autoplay: bool,
     sort: SetSort,
@@ -77,10 +79,11 @@ pub struct SelectScene {
 }
 
 impl SelectScene {
-    pub fn new(entries: &[BeatmapEntry], filter: &str) -> Self {
+    pub fn new(entries: &[BeatmapEntry], filter: &str, mode_filter: Option<u8>) -> Self {
         let mut s = Self {
             query: filter.to_string(),
             search_focus: !filter.is_empty(),
+            mode_filter,
             autoplay: false,
             sort: SetSort::Artist,
             group: SetGroup::All,
@@ -106,6 +109,22 @@ impl SelectScene {
         s
     }
 
+    pub fn mode_title(&self) -> &'static str {
+        match self.mode_filter {
+            Some(0) => "osu!standard",
+            Some(3) => "osu!mania",
+            _ => "song select",
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.sets.is_empty()
+    }
+
+    pub fn push_toast(&mut self, msg: impl Into<String>) {
+        self.toast = Some((msg.into(), Instant::now()));
+    }
+
     pub fn stop_preview(&mut self) {
         self.preview.stop();
         self.preview_entry = None;
@@ -119,7 +138,10 @@ impl SelectScene {
         let filtered: Vec<usize> = entries
             .iter()
             .enumerate()
-            .filter(|(_, e)| self.query.is_empty() || e.matches_query(&self.query))
+            .filter(|(_, e)| {
+                self.mode_filter.is_none_or(|m| e.mode == m)
+                    && (self.query.is_empty() || e.matches_query(&self.query))
+            })
             .map(|(i, _)| i)
             .collect();
         self.sets = build_sets(entries, &filtered, self.sort);
@@ -398,9 +420,11 @@ impl SelectScene {
         let taps = e.note_count.saturating_sub(e.hold_count);
         let stats = if e.is_standard() {
             format!(
-                "{}   circles {}   OD {:.1}",
+                "{}  circles {}  CS {:.1}  AR {:.1}  OD {:.1}",
                 e.mode_label(),
                 e.note_count,
+                e.circle_size,
+                e.approach_rate,
                 e.overall_difficulty
             )
         } else {
@@ -588,7 +612,8 @@ impl SelectScene {
             area.y,
             &truncate(
                 &format!(
-                    "Esc Back · / Search · A Autoplay:{} · S Sort · G Group · R Random · O Options",
+                    "{} · Esc Back · / Search · A Autoplay:{} · S Sort · G Group · R Random · O Options",
+                    self.mode_title(),
                     if self.autoplay { "on" } else { "off" }
                 ),
                 area.w.saturating_sub(1) as usize,

@@ -9,9 +9,14 @@ Terminal osu!mania player for local beatmaps, plus an **osu!standard circle MVP*
 - Local mania or standard beatmaps with resolvable audio
 - For precise lazer audio: [.NET SDK 8+](https://dotnet.microsoft.com/download) and a built `lazer-realm-audio` tool (see below)
 
-## osu!standard MVP
+## Modes
 
-Mode 0 maps marked `[std]` in list/select:
+Main menu splits play into:
+
+- **osu!mania** (`M`) — lane charts (`[4K]` …)
+- **osu!standard** (`S`) — circle MVP (`[std]`)
+
+### osu!standard MVP
 
 - Hit circles with approach rings (CS / AR / OD)
 - Aim with the mouse; click with **Z**, **X**, or **left mouse**

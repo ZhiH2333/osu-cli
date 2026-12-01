@@ -62,7 +62,8 @@ pub fn run_shell(
     let mut entries = gather_entries(config)?;
     let mut autoplay = initial_autoplay;
     let mut scene = if start_in_select && !entries.is_empty() {
-        let mut sel = SelectScene::new(&entries, initial_filter);
+        // CLI filter path: show all modes that match the query.
+        let mut sel = SelectScene::new(&entries, initial_filter, None);
         sel.autoplay = autoplay;
         Scene::Select(sel)
     } else {
@@ -181,15 +182,23 @@ pub fn run_shell(
             match &mut scene {
                 Scene::Menu(menu) => match menu.handle(&ev, &hits) {
                     MenuAction::Quit => running = false,
-                    MenuAction::Solo => {
-                        // Reuse cache from startup / last settings or Copy Lazer
-                        // (full lazer scan is ~1–2s and made Solo feel stuck).
+                    MenuAction::SoloMania => {
                         if entries.is_empty() {
                             entries = gather_entries(config)?;
                         }
-                        if !entries.is_empty() {
-                            let mut sel = SelectScene::new(&entries, "");
-                            sel.autoplay = autoplay;
+                        let mut sel = SelectScene::new(&entries, "", Some(3));
+                        sel.autoplay = autoplay;
+                        if !sel.is_empty() {
+                            scene = Scene::Select(sel);
+                        }
+                    }
+                    MenuAction::SoloStandard => {
+                        if entries.is_empty() {
+                            entries = gather_entries(config)?;
+                        }
+                        let mut sel = SelectScene::new(&entries, "", Some(0));
+                        sel.autoplay = autoplay;
+                        if !sel.is_empty() {
                             scene = Scene::Select(sel);
                         }
                     }
@@ -236,7 +245,11 @@ pub fn run_shell(
                             autoplay = sel.autoplay;
                             let entry = entries.get(idx).cloned();
                             if let Some(e) = entry {
-                                if e.audio_available() {
+                                if !e.audio_available() {
+                                    sel.push_toast("audio missing — import .osz or check lazer");
+                                } else if e.is_standard() && e.note_count == 0 {
+                                    sel.push_toast("no hit circles (sliders/spinners only)");
+                                } else {
                                     sel.stop_preview();
                                     let _ = stdout().write_all(kitty_image::delete_all().as_bytes());
                                     // Mania play ignores mouse; standard needs it for aiming.
@@ -245,14 +258,15 @@ pub fn run_shell(
                                     }
                                     let mut opts = PlayOptions::from_config(config);
                                     opts.autoplay = autoplay;
-                                    let _ = load_and_play(
+                                    let play_err = load_and_play(
                                         terminal,
                                         &e.osu_path,
                                         &e.audio_path,
                                         theme,
                                         opts,
                                         scores,
-                                    );
+                                    )
+                                    .err();
                                     let _ = input::enable_mouse();
                                     let _ = input::drain_events();
                                     {
@@ -260,6 +274,9 @@ pub fn run_shell(
                                         execute!(out, Clear(ClearType::All), cursor::Hide)?;
                                     }
                                     canvas.force_redraw();
+                                    if let Some(err) = play_err {
+                                        sel.push_toast(format!("play failed: {err}"));
+                                    }
                                 }
                             }
                         }

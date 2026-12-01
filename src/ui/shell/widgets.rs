@@ -6,7 +6,8 @@ use super::palette;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum HitId {
-    MenuSolo,
+    MenuSoloMania,
+    MenuSoloStd,
     MenuCopyLazer,
     MenuSettings,
     MenuExit,
