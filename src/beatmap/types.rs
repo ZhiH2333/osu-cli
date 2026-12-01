@@ -1,8 +1,48 @@
-//! Shared beatmap data types for osu!mania.
+//! Shared beatmap data types for osu!mania and osu!standard.
 
 use std::path::PathBuf;
 
 use super::timing::ScrollMap;
+
+/// A single playable osu!standard hit circle.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HitCircle {
+    /// Playfield X in osu! pixels (0–512).
+    pub x: f32,
+    /// Playfield Y in osu! pixels (0–384).
+    pub y: f32,
+    /// Hit time in milliseconds from audio start.
+    pub time_ms: i32,
+    /// HitSound bitfield: normal/whistle/finish/clap.
+    pub hit_sound: u8,
+    /// hitSample `normalSet` (0 = use timing point).
+    pub normal_set: u8,
+    /// hitSample `additionSet` (0 = follow normal set).
+    pub addition_set: u8,
+    /// hitSample custom index (0 = timing point index).
+    pub sample_index: u8,
+    /// hitSample volume 1–100 (0 = timing point volume).
+    pub sample_volume: u8,
+    /// Optional custom sample filename from hitSample.
+    pub custom_sample: Option<String>,
+}
+
+impl HitCircle {
+    /// Circle at `(x, y)` with default (timing-inherited) hitsounds.
+    pub fn at(x: f32, y: f32, time_ms: i32) -> Self {
+        Self {
+            x,
+            y,
+            time_ms,
+            hit_sound: 0,
+            normal_set: 0,
+            addition_set: 0,
+            sample_index: 0,
+            sample_volume: 0,
+            custom_sample: None,
+        }
+    }
+}
 
 /// A single playable mania note.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,7 +133,7 @@ impl TimingPoint {
     }
 }
 
-/// Parsed mania beatmap.
+/// Parsed beatmap (mania Mode 3 or standard Mode 0).
 #[derive(Debug, Clone)]
 pub struct Beatmap {
     pub title: String,
@@ -103,9 +143,14 @@ pub struct Beatmap {
     pub audio_filename: String,
     /// Background image filename from `[Events]` (`0,0,"bg.jpg"`).
     pub background_filename: Option<String>,
-    #[allow(dead_code)]
+    /// `0` = osu!standard, `3` = osu!mania.
     pub mode: u8,
+    /// Mania key count; `0` for standard maps.
     pub key_count: u8,
+    /// Raw CircleSize from the file (keys for mania, CS for standard).
+    pub circle_size: f32,
+    /// Approach rate (standard); defaults to OD when omitted in older maps.
+    pub approach_rate: f32,
     pub overall_difficulty: f32,
     pub slider_multiplier: f32,
     pub audio_lead_in: i32,
@@ -116,7 +161,10 @@ pub struct Beatmap {
     /// Online beatmap set id when present (used for lazer audio grouping).
     pub beatmap_set_id: Option<i64>,
     pub timing_points: Vec<TimingPoint>,
+    /// Mania notes (empty for Mode 0).
     pub notes: Vec<Note>,
+    /// Standard hit circles (empty for Mode 3; sliders/spinners skipped).
+    pub circles: Vec<HitCircle>,
     /// Path to the `.osu` file when loaded from disk.
     pub path: Option<PathBuf>,
 }
@@ -132,8 +180,37 @@ impl Beatmap {
         )
     }
 
+    pub fn is_standard(&self) -> bool {
+        self.mode == 0
+    }
+
+    pub fn is_mania(&self) -> bool {
+        self.mode == 3
+    }
+
     pub fn first_note_ms(&self) -> Option<i32> {
-        self.notes.first().map(|n| n.time_ms)
+        if self.is_standard() {
+            self.circles.first().map(|c| c.time_ms)
+        } else {
+            self.notes.first().map(|n| n.time_ms)
+        }
+    }
+
+    /// Hit-circle radius in osu! pixels from CircleSize.
+    pub fn circle_radius(&self) -> f32 {
+        54.4 - 4.48 * self.circle_size
+    }
+
+    /// Approach circle preempt time in ms from ApproachRate.
+    pub fn approach_preempt_ms(&self) -> f32 {
+        let ar = self.approach_rate;
+        if ar < 5.0 {
+            1200.0 + 600.0 * (5.0 - ar) / 5.0
+        } else if ar == 5.0 {
+            1200.0
+        } else {
+            1200.0 - 750.0 * (ar - 5.0) / 5.0
+        }
     }
 
     /// SV / scroll-position map for this chart.
@@ -144,7 +221,8 @@ impl Beatmap {
     /// Timing-point sample set / index / volume active at `time_ms`.
     pub fn sample_control_at(&self, time_ms: i32) -> SampleControl {
         let mut ctrl = SampleControl {
-            sample_set: 2, // soft — mania default feel
+            // soft for mania; normal for standard
+            sample_set: if self.is_standard() { 1 } else { 2 },
             sample_index: 0,
             volume: 100,
         };

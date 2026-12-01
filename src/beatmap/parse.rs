@@ -1,4 +1,4 @@
-//! Parse osu!mania `.osu` files.
+//! Parse osu!mania / osu!standard `.osu` files.
 
 use std::fs;
 use std::path::Path;
@@ -6,14 +6,14 @@ use std::path::Path;
 use thiserror::Error;
 
 use super::timing::DEFAULT_SLIDER_MULTIPLIER;
-use super::types::{Beatmap, Note, TimingPoint};
+use super::types::{Beatmap, HitCircle, Note, TimingPoint};
 
 #[derive(Debug, Error)]
 pub enum ParseError {
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
-    #[error("not a mania beatmap (mode={0})")]
-    NotMania(u8),
+    #[error("unsupported beatmap mode (mode={0})")]
+    UnsupportedMode(u8),
     #[error("missing required field: {0}")]
     MissingField(&'static str),
     #[error("invalid hit object: {0}")]
@@ -41,8 +41,9 @@ pub fn parse_osu_str(content: &str) -> Result<Beatmap, ParseError> {
     let mut audio_filename = String::new();
     let mut background_filename: Option<String> = None;
     let mut mode: Option<u8> = None;
-    let mut key_count: Option<u8> = None;
+    let mut circle_size: Option<f32> = None;
     let mut overall_difficulty = 5.0_f32;
+    let mut approach_rate: Option<f32> = None;
     let mut slider_multiplier = DEFAULT_SLIDER_MULTIPLIER;
     let mut audio_lead_in = 0_i32;
     let mut countdown = 1_u8;
@@ -50,7 +51,7 @@ pub fn parse_osu_str(content: &str) -> Result<Beatmap, ParseError> {
     let mut beatmap_set_id: Option<i64> = None;
     let mut section = String::new();
     let mut timing_points: Vec<TimingPoint> = Vec::new();
-    let mut notes = Vec::new();
+    let mut hit_lines: Vec<String> = Vec::new();
 
     for raw in content.lines() {
         let line = raw.trim();
@@ -95,11 +96,13 @@ pub fn parse_osu_str(content: &str) -> Result<Beatmap, ParseError> {
                 if let Some((k, v)) = split_kv(line) {
                     match k {
                         "CircleSize" => {
-                            let cs: f32 = v.parse().unwrap_or(4.0);
-                            key_count = Some(cs.round().clamp(1.0, 18.0) as u8);
+                            circle_size = Some(v.parse().unwrap_or(4.0));
                         }
                         "OverallDifficulty" => {
                             overall_difficulty = v.parse().unwrap_or(5.0);
+                        }
+                        "ApproachRate" => {
+                            approach_rate = v.parse().ok();
                         }
                         "SliderMultiplier" => {
                             slider_multiplier = v.parse().unwrap_or(DEFAULT_SLIDER_MULTIPLIER);
@@ -124,24 +127,44 @@ pub fn parse_osu_str(content: &str) -> Result<Beatmap, ParseError> {
                 }
             }
             "[HitObjects]" => {
-                let keys = key_count.unwrap_or(4);
-                notes.push(parse_hit_object(line, keys)?);
+                hit_lines.push(line.to_string());
             }
             _ => {}
         }
     }
 
     let mode = mode.ok_or(ParseError::MissingField("Mode"))?;
-    if mode != 3 {
-        return Err(ParseError::NotMania(mode));
+    if mode != 0 && mode != 3 {
+        return Err(ParseError::UnsupportedMode(mode));
     }
-    let key_count = key_count.ok_or(ParseError::MissingField("CircleSize"))?;
-    if key_count == 0 {
-        return Err(ParseError::InvalidKeyCount(key_count));
-    }
+    let cs = circle_size.ok_or(ParseError::MissingField("CircleSize"))?;
     if audio_filename.is_empty() {
         return Err(ParseError::MissingField("AudioFilename"));
     }
+
+    let approach_rate = approach_rate.unwrap_or(overall_difficulty);
+
+    let (key_count, notes, circles) = if mode == 3 {
+        let key_count = cs.round().clamp(1.0, 18.0) as u8;
+        if key_count == 0 {
+            return Err(ParseError::InvalidKeyCount(key_count));
+        }
+        let mut notes = Vec::with_capacity(hit_lines.len());
+        for line in &hit_lines {
+            notes.push(parse_mania_hit_object(line, key_count)?);
+        }
+        notes.sort_by_key(|n| (n.time_ms, n.column));
+        (key_count, notes, Vec::new())
+    } else {
+        let mut circles = Vec::new();
+        for line in &hit_lines {
+            if let Some(c) = parse_standard_hit_object(line)? {
+                circles.push(c);
+            }
+        }
+        circles.sort_by_key(|c| (c.time_ms, c.x as i32, c.y as i32));
+        (0, Vec::new(), circles)
+    };
 
     let title = coalesce_meta(&title, &title_unicode, "Unknown Title");
     let artist = coalesce_meta(&artist, &artist_unicode, "Unknown Artist");
@@ -151,7 +174,6 @@ pub fn parse_osu_str(content: &str) -> Result<Beatmap, ParseError> {
         version
     };
 
-    notes.sort_by_key(|n| (n.time_ms, n.column));
     timing_points.sort_by_key(|t| t.time_ms);
 
     Ok(Beatmap {
@@ -163,6 +185,8 @@ pub fn parse_osu_str(content: &str) -> Result<Beatmap, ParseError> {
         background_filename,
         mode,
         key_count,
+        circle_size: cs,
+        approach_rate,
         overall_difficulty,
         slider_multiplier,
         audio_lead_in,
@@ -171,6 +195,7 @@ pub fn parse_osu_str(content: &str) -> Result<Beatmap, ParseError> {
         beatmap_set_id,
         timing_points,
         notes,
+        circles,
         path: None,
     })
 }
@@ -266,7 +291,7 @@ fn parse_background_event(line: &str) -> Option<String> {
     Some(name.to_string())
 }
 
-fn parse_hit_object(line: &str, key_count: u8) -> Result<Note, ParseError> {
+fn parse_mania_hit_object(line: &str, key_count: u8) -> Result<Note, ParseError> {
     let parts: Vec<&str> = line.split(',').collect();
     if parts.len() < 5 {
         return Err(ParseError::InvalidHitObject(line.to_string()));
@@ -313,6 +338,52 @@ fn parse_hit_object(line: &str, key_count: u8) -> Result<Note, ParseError> {
         sample_volume,
         custom_sample,
     })
+}
+
+/// Parse a Mode 0 hit object. Returns `Ok(None)` for skipped slider/spinner.
+fn parse_standard_hit_object(line: &str) -> Result<Option<HitCircle>, ParseError> {
+    let parts: Vec<&str> = line.split(',').collect();
+    if parts.len() < 5 {
+        return Err(ParseError::InvalidHitObject(line.to_string()));
+    }
+    let obj_type: u8 = parts[3]
+        .parse()
+        .map_err(|_| ParseError::InvalidHitObject(line.to_string()))?;
+
+    // Skip sliders (bit 1) and spinners (bit 3).
+    if obj_type & 2 != 0 || obj_type & 8 != 0 {
+        return Ok(None);
+    }
+    // Only keep hit circles (bit 0).
+    if obj_type & 1 == 0 {
+        return Ok(None);
+    }
+
+    let x: f32 = parts[0]
+        .parse()
+        .map_err(|_| ParseError::InvalidHitObject(line.to_string()))?;
+    let y: f32 = parts[1]
+        .parse()
+        .map_err(|_| ParseError::InvalidHitObject(line.to_string()))?;
+    let time_ms: i32 = parts[2]
+        .parse()
+        .map_err(|_| ParseError::InvalidHitObject(line.to_string()))?;
+    let hit_sound: u8 = parts[4].parse().unwrap_or(0);
+    let sample_raw = parts.get(5).copied().unwrap_or("");
+    let (normal_set, addition_set, sample_index, sample_volume, custom_sample) =
+        parse_hit_sample(sample_raw);
+
+    Ok(Some(HitCircle {
+        x,
+        y,
+        time_ms,
+        hit_sound,
+        normal_set,
+        addition_set,
+        sample_index,
+        sample_volume,
+        custom_sample,
+    }))
 }
 
 /// `normalSet:additionSet:index:volume:filename`
@@ -376,6 +447,36 @@ SliderMultiplier:1.4
 448,192,1600,1,0,0:0:0:0:
 "#;
 
+    const STD_SAMPLE: &str = r#"osu file format v14
+
+[General]
+AudioFilename: audio.mp3
+AudioLeadIn: 0
+PreviewTime: 500
+Mode: 0
+
+[Metadata]
+Title:StdTest
+Artist:Artist
+Creator:Mapper
+Version:Easy
+
+[Difficulty]
+CircleSize:4
+ApproachRate:8
+OverallDifficulty:7
+SliderMultiplier:1.4
+
+[TimingPoints]
+0,500,4,1,0,100,1,0
+
+[HitObjects]
+128,128,1000,5,0,0:0:0:0:
+256,192,1500,1,2,0:0:0:0:
+100,100,2000,2,0,B|200:200|300:100,1,150
+256,192,3000,12,0,4000
+"#;
+
     #[test]
     fn column_mapping_4k() {
         assert_eq!(column_from_x(64, 4), 0);
@@ -389,10 +490,12 @@ SliderMultiplier:1.4
         let map = parse_osu_str(SAMPLE).expect("parse");
         assert_eq!(map.mode, 3);
         assert_eq!(map.key_count, 4);
+        assert!((map.circle_size - 4.0).abs() < 1e-6);
         assert_eq!(map.title, "Test");
         assert_eq!(map.audio_filename, "audio.mp3");
         assert_eq!(map.background_filename.as_deref(), Some("bg.jpg"));
         assert_eq!(map.notes.len(), 4);
+        assert!(map.circles.is_empty());
         assert!(!map.notes[0].is_hold());
         assert!(map.notes[2].is_hold());
         assert_eq!(map.notes[2].end_ms, Some(1800));
@@ -407,6 +510,34 @@ SliderMultiplier:1.4
         assert!((scroll.sv_at(1200.0) - 2.0).abs() < 1e-6);
         // first note @1000 → auto lead-in 800 so session has 1800ms prep
         assert_eq!(map.effective_lead_in_ms(), 800);
+    }
+
+    #[test]
+    fn parse_standard_circles_skip_slider_spinner() {
+        let map = parse_osu_str(STD_SAMPLE).expect("parse");
+        assert_eq!(map.mode, 0);
+        assert!(map.is_standard());
+        assert_eq!(map.key_count, 0);
+        assert!((map.circle_size - 4.0).abs() < 1e-6);
+        assert!((map.approach_rate - 8.0).abs() < 1e-6);
+        assert!((map.overall_difficulty - 7.0).abs() < 1e-6);
+        assert!(map.notes.is_empty());
+        assert_eq!(map.circles.len(), 2);
+        assert!((map.circles[0].x - 128.0).abs() < 1e-6);
+        assert!((map.circles[0].y - 128.0).abs() < 1e-6);
+        assert_eq!(map.circles[0].time_ms, 1000);
+        assert_eq!(map.circles[1].time_ms, 1500);
+        assert_eq!(map.circles[1].hit_sound, 2);
+        assert!((map.circle_radius() - (54.4 - 4.48 * 4.0)).abs() < 1e-3);
+        assert!(map.approach_preempt_ms() < 1200.0);
+        assert_eq!(map.effective_lead_in_ms(), 800);
+    }
+
+    #[test]
+    fn standard_ar_defaults_to_od() {
+        let raw = STD_SAMPLE.replace("ApproachRate:8\n", "");
+        let map = parse_osu_str(&raw).expect("parse");
+        assert!((map.approach_rate - 7.0).abs() < 1e-6);
     }
 
     #[test]
@@ -441,10 +572,10 @@ SliderMultiplier:1.4
     }
 
     #[test]
-    fn reject_standard_mode() {
-        let bad = SAMPLE.replace("Mode: 3", "Mode: 0");
+    fn reject_unsupported_mode() {
+        let bad = SAMPLE.replace("Mode: 3", "Mode: 1");
         let err = parse_osu_str(&bad).unwrap_err();
-        assert!(matches!(err, ParseError::NotMania(0)));
+        assert!(matches!(err, ParseError::UnsupportedMode(1)));
     }
 
     #[test]

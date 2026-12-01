@@ -441,6 +441,8 @@ mod tests {
             background_filename: None,
             mode: 3,
             key_count: 4,
+            circle_size: 4.0,
+            approach_rate: 5.0,
             overall_difficulty: 5.0,
             slider_multiplier: 1.4,
             audio_lead_in: 0,
@@ -449,6 +451,7 @@ mod tests {
             beatmap_set_id: None,
             timing_points: Vec::new(),
             notes,
+            circles: Vec::new(),
             path: None,
         }
     }
