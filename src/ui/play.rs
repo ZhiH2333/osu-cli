@@ -220,14 +220,18 @@ fn play_once(
     }
     const BG_DIM_CONST: f64 = play_scene::BG_DIM;
 
-    // Round kitty circles
-    if opts.note_shape == NoteShape::RoundKitty {
+    // Round skins: AA filled notes + hollow receptor rings (Kitty PNG).
+    if matches!(
+        opts.note_shape,
+        NoteShape::Round | NoteShape::RoundKitty
+    ) {
         let kc = beatmap.key_count;
         let tx = kitty_image::transmit_lane_circles(kc, |c| {
             play_scene::lane_color(c as usize, kc as usize)
         });
         let mut out = stdout();
         out.write_all(tx.as_bytes())?;
+        out.write_all(kitty_image::transmit_receptor_ring().as_bytes())?;
         out.flush()?;
     }
 
@@ -480,10 +484,11 @@ fn play_once(
         );
 
         // Refresh BG placement for current layout
-        let layout = play_scene::PlayLayout::compute(
+        let layout = play_scene::PlayLayout::compute_shaped(
             canvas.cols(),
             canvas.rows(),
             beatmap.key_count as usize,
+            opts.note_shape,
         );
         if bg_w > 0 {
             bg_place = kitty_image::place_background_sides(
@@ -497,10 +502,13 @@ fn play_once(
         }
 
         let mut extra = String::new();
-        if opts.note_shape == NoteShape::RoundKitty {
+        let kitty_play = matches!(
+            opts.note_shape,
+            NoteShape::Round | NoteShape::RoundKitty
+        );
+        if kitty_play {
             extra.push_str(kitty_image::clear_placements());
             if bg_w > 0 {
-                // Re-place BG after clear
                 extra.push_str(&bg_place);
             }
             extra.push_str(&kitty_notes);

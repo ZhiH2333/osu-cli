@@ -206,18 +206,43 @@ pub struct PlayLayout {
 }
 
 impl PlayLayout {
-    pub fn compute(cols: i32, rows: i32, key_count: usize) -> Self {
+    pub fn compute_shaped(
+        cols: i32,
+        rows: i32,
+        key_count: usize,
+        shape: NoteShape,
+    ) -> Self {
         let k = key_count.max(1) as i32;
         let lane_cells = ((cols - 4) / k).clamp(2, 12);
         let play_cells = lane_cells * k;
         let origin_col = (cols - play_cells) / 2;
-        let judge_row = rows - 3;
+        let round = matches!(shape, NoteShape::Round | NoteShape::RoundKitty);
+        // Kitty circle height is lane/2 rows (visual circle on 1:2 cells).
+        let ring_half = if round {
+            kitty_image::circle_place_rows(lane_cells) / 2
+        } else {
+            0
+        };
+        let judge_row = if round {
+            (rows - 2 - ring_half.max(1) - 1).max(3)
+        } else {
+            rows - 3
+        };
         Self {
             lane_cells,
             play_cells,
             origin_col,
             judge_row,
             judge_px_y: judge_row * 8,
+        }
+    }
+
+    fn key_row(&self, rows: i32, shape: NoteShape) -> i32 {
+        if matches!(shape, NoteShape::Round | NoteShape::RoundKitty) {
+            let ring_rows = kitty_image::circle_place_rows(self.lane_cells);
+            (self.judge_row + ring_rows / 2 + 1).min(rows - 1)
+        } else {
+            self.judge_row + 1
         }
     }
 }
@@ -255,75 +280,6 @@ fn big_glyph(c: char) -> Option<&'static [u8; 5]> {
     }
 }
 
-/// Hollow ring matching [`draw_circle_cap`] aspect (cell x, ×4 px y).
-fn draw_circle_ring(
-    canvas: &mut PixelCanvas,
-    cx0: i32,
-    lane_cells: i32,
-    center_px: i32,
-    color: Rgb,
-) {
-    let r = lane_cells as f64 / 2.0 - 0.15;
-    let inner_r = (r * 0.78).max(0.6);
-    const Y: f64 = 4.0;
-    for dx in 0..lane_cells {
-        let ex = (dx as f64 + 0.5) - lane_cells as f64 / 2.0;
-        if ex.abs() >= r {
-            continue;
-        }
-        let outer_h = ((r * r - ex * ex).sqrt() * Y).round() as i32;
-        let inner_h = if ex.abs() + 1e-6 < inner_r {
-            ((inner_r * inner_r - ex * ex).sqrt() * Y).round() as i32
-        } else {
-            0
-        };
-        if outer_h <= inner_h {
-            continue;
-        }
-        canvas.fill_rect(
-            cx0 + dx,
-            center_px - outer_h,
-            cx0 + dx,
-            center_px - inner_h,
-            color,
-        );
-        canvas.fill_rect(
-            cx0 + dx,
-            center_px + inner_h,
-            cx0 + dx,
-            center_px + outer_h,
-            color,
-        );
-    }
-}
-
-fn draw_circle_cap(
-    canvas: &mut PixelCanvas,
-    cx0: i32,
-    lane_cells: i32,
-    center_px: i32,
-    half: i32,
-    color: Rgb,
-) {
-    let r = lane_cells as f64 / 2.0;
-    for dx in 0..lane_cells {
-        let ex = (dx as f64 + 0.5) - r;
-        if ex.abs() > r {
-            continue;
-        }
-        let half_px = ((r * r - ex * ex).sqrt() * 4.0).round() as i32;
-        let mut top = center_px - half_px;
-        let mut bot = center_px + half_px;
-        if half == 1 {
-            top = center_px;
-        }
-        if half == 2 {
-            bot = center_px;
-        }
-        canvas.fill_rect(cx0 + dx, top, cx0 + dx, bot, color);
-    }
-}
-
 fn place_round_kitty(
     out: &mut String,
     origin_col: i32,
@@ -333,7 +289,7 @@ fn place_round_kitty(
     center_px: i32,
     placement_id: i32,
 ) {
-    let r = (lane_cells / 2).max(1);
+    let r = kitty_image::circle_place_rows(lane_cells);
     let row_top = center_px / 8 - r / 2;
     if row_top + r <= 0 || row_top >= rows {
         return;
@@ -343,6 +299,28 @@ fn place_round_kitty(
         origin_col + column * lane_cells,
         column + 1,
         placement_id,
+        lane_cells,
+        r,
+    ));
+}
+
+fn place_receptor_ring(
+    out: &mut String,
+    origin_col: i32,
+    lane_cells: i32,
+    rows: i32,
+    column: i32,
+    center_px: i32,
+) {
+    let r = kitty_image::circle_place_rows(lane_cells);
+    let row_top = center_px / 8 - r / 2;
+    if row_top + r <= 0 || row_top >= rows {
+        return;
+    }
+    out.push_str(&kitty_image::place_receptor(
+        row_top,
+        origin_col + column * lane_cells,
+        80 + column,
         lane_cells,
         r,
     ));
@@ -411,7 +389,7 @@ pub fn draw_play(canvas: &mut PixelCanvas, args: &DrawPlayArgs<'_>) -> String {
     let cols = canvas.cols();
     let rows = canvas.rows();
     let key_count = args.state.key_count as usize;
-    let layout = PlayLayout::compute(cols, rows, key_count);
+    let layout = PlayLayout::compute_shaped(cols, rows, key_count, args.note_shape);
     // Pixel scale: at SV 1.0, `approach_ms` of scroll units spans the playfield.
     let px_per_unit = layout.judge_px_y as f64 / args.approach_ms.max(1.0);
     let now_pos = args.scroll.pos(args.time_ms);
@@ -475,13 +453,13 @@ pub fn draw_play(canvas: &mut PixelCanvas, args: &DrawPlayArgs<'_>) -> String {
         }
         NoteShape::Round | NoteShape::RoundKitty => {
             for c in 0..key_count {
-                let cx0 = layout.origin_col + c as i32 * layout.lane_cells;
-                draw_circle_ring(
-                    canvas,
-                    cx0,
+                place_receptor_ring(
+                    &mut kitty_out,
+                    layout.origin_col,
                     layout.lane_cells,
+                    rows,
+                    c as i32,
                     layout.judge_px_y,
-                    Rgb::new(150, 155, 165),
                 );
             }
         }
@@ -530,10 +508,7 @@ pub fn draw_play(canvas: &mut PixelCanvas, args: &DrawPlayArgs<'_>) -> String {
             let tail_y = layout.judge_px_y - (td * px_per_unit).round() as i32;
             canvas.fill_rect(cx0, head_y.min(tail_y), cx1, head_y.max(tail_y), nc);
             match args.note_shape {
-                NoteShape::Round if tail_y > -64 && tail_y < rows * 8 + 64 => {
-                    draw_circle_cap(canvas, cx0, layout.lane_cells, tail_y, 2, nc);
-                }
-                NoteShape::RoundKitty => {
+                NoteShape::Round | NoteShape::RoundKitty => {
                     place_round_kitty(
                         &mut kitty_out,
                         layout.origin_col,
@@ -544,23 +519,13 @@ pub fn draw_play(canvas: &mut PixelCanvas, args: &DrawPlayArgs<'_>) -> String {
                         (i as i32) + 1_000_001,
                     );
                 }
-                _ => {}
+                NoteShape::Bar => {}
             }
         }
 
         if (0..=layout.judge_px_y + 4).contains(&head_y) {
             match args.note_shape {
-                NoteShape::Round => {
-                    draw_circle_cap(
-                        canvas,
-                        cx0,
-                        layout.lane_cells,
-                        head_y,
-                        if note.end_ms.is_some() { 1 } else { 0 },
-                        nc,
-                    );
-                }
-                NoteShape::RoundKitty => {
+                NoteShape::Round | NoteShape::RoundKitty => {
                     place_round_kitty(
                         &mut kitty_out,
                         layout.origin_col,
@@ -655,52 +620,38 @@ pub fn draw_play(canvas: &mut PixelCanvas, args: &DrawPlayArgs<'_>) -> String {
         };
         canvas.put_text(
             layout.origin_col + c as i32 * layout.lane_cells + layout.lane_cells / 2,
-            layout.judge_row + 1,
+            layout.key_row(rows, args.note_shape),
             &label,
             GRAY,
         );
     }
 
     if args.paused {
-        let panel_w = 30.min(cols - 4).max(18);
-        let panel_h = 14.min(rows - 2).max(10);
+        let panel_w = 28.min(cols - 4).max(18);
+        let panel_h = 10.min(rows - 2).max(8);
         let px0 = (cols - panel_w) / 2;
         let py0 = (rows - panel_h) / 2;
         let px1 = px0 + panel_w - 1;
         let py1 = py0 + panel_h - 1;
-        // Dim scrim (cell fill) then card.
         canvas.fill_cells(0, 0, cols - 1, rows - 1, Rgb::new(10, 10, 14));
         canvas.fill_round_rect_cells(px0, py0, px1, py1, 1, Rgb::new(28, 28, 38));
         let title = "PAUSED";
         canvas.put_text(px0 + (panel_w - title.len() as i32) / 2, py0 + 1, title, WHITE);
-        canvas.put_text(
-            px0 + 2,
-            py0 + 3,
-            "↑/↓  Enter  Esc resume",
-            GRAY,
-        );
-        let items = [
-            ("Resume", Rgb::new(80, 200, 120)),
-            ("Retry", Rgb::new(70, 150, 255)),
-            ("Quit", Rgb::new(240, 80, 140)),
-        ];
-        let bw = panel_w - 4;
-        let bx0 = px0 + 2;
-        for (i, (label, color)) in items.iter().enumerate() {
-            let by = py0 + 5 + i as i32 * 3;
+        canvas.put_text(px0 + 2, py0 + 3, "↑↓ Enter · Esc resume", GRAY);
+        let items = ["Resume", "Retry", "Quit"];
+        for (i, label) in items.iter().enumerate() {
+            let by = py0 + 5 + i as i32;
             let sel = i == args.pause_sel;
-            let fill = if sel {
-                Rgb::new(
-                    color.r.saturating_add(24),
-                    color.g.saturating_add(24),
-                    color.b.saturating_add(24),
-                )
-            } else {
-                *color
-            };
-            canvas.fill_round_rect_cells(bx0, by, bx0 + bw - 1, by + 2, 1, fill);
-            let lx = bx0 + (bw - label.len() as i32) / 2;
-            canvas.put_text(lx, by + 1, label, WHITE);
+            if sel {
+                canvas.fill_cells(px0 + 2, by, px1 - 2, by, Rgb::new(48, 58, 88));
+            }
+            let prefix = if sel { "> " } else { "  " };
+            canvas.put_text(
+                px0 + 2,
+                by,
+                &format!("{prefix}{label}"),
+                if sel { WHITE } else { GRAY },
+            );
         }
     }
 
