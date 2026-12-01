@@ -47,6 +47,8 @@ pub struct SelectScene {
     query: String,
     /// When true, typed chars edit the query (click search or press `/`).
     search_focus: bool,
+    /// Autoplay next play; scores are not recorded.
+    pub autoplay: bool,
     sort: SetSort,
     group: SetGroup,
     sets: Vec<BeatmapSet>,
@@ -79,6 +81,7 @@ impl SelectScene {
         let mut s = Self {
             query: filter.to_string(),
             search_focus: !filter.is_empty(),
+            autoplay: false,
             sort: SetSort::Artist,
             group: SetGroup::All,
             sets: Vec::new(),
@@ -575,10 +578,17 @@ impl SelectScene {
             area.x + 1,
             area.y,
             &truncate(
-                "Esc Back · / Search · S Sort · G Group · R Random · O Options · ↑↓ Enter",
+                &format!(
+                    "Esc Back · / Search · A Autoplay:{} · S Sort · G Group · R Random · O Options",
+                    if self.autoplay { "on" } else { "off" }
+                ),
                 area.w.saturating_sub(1) as usize,
             ),
-            palette::TEXT_DIM,
+            if self.autoplay {
+                palette::ACCENT
+            } else {
+                palette::TEXT_DIM
+            },
         );
     }
 
@@ -776,6 +786,18 @@ impl SelectScene {
             }
             KeyCode::Char('g') | KeyCode::Char('G') if !self.search_focus => {
                 self.cycle_group(entries);
+                SelectNav::None
+            }
+            KeyCode::Char('a') | KeyCode::Char('A') if !self.search_focus => {
+                self.autoplay = !self.autoplay;
+                self.toast = Some((
+                    if self.autoplay {
+                        "autoplay on — scores not saved".into()
+                    } else {
+                        "autoplay off".into()
+                    },
+                    Instant::now(),
+                ));
                 SelectNav::None
             }
             KeyCode::Char('r') | KeyCode::Char('R') if !self.search_focus => {

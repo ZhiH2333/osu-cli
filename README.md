@@ -67,11 +67,14 @@ Keyboard-first hub (mouse still works as secondary):
 | `↑` / `↓` · PgUp/Dn · Home/End | Navigate list |
 | Enter | Expand set / play |
 | `/` · `Ctrl+F` | Search (Esc exits search) |
+| `A` | Toggle autoplay (scores not saved) |
 | `S` · `Tab` | Cycle sort |
 | `G` | Toggle group |
 | `R` | Random map |
 | `O` | Settings |
 | Esc | Exit search → clear query → back |
+
+CLI: `mania-cli play --autoplay` (or `A` in song select).
 
 ### Settings
 

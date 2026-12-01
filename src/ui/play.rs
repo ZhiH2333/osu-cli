@@ -37,6 +37,8 @@ pub struct PlayOptions {
     pub note_scale: f32,
     pub effect_volume: f32,
     pub music_volume: f32,
+    /// When true, notes are hit automatically and scores are not saved.
+    pub autoplay: bool,
 }
 
 impl PlayOptions {
@@ -49,6 +51,7 @@ impl PlayOptions {
             note_scale: config.note_scale,
             effect_volume: config.effect_volume,
             music_volume: config.music_volume,
+            autoplay: false,
         }
     }
 }
@@ -259,9 +262,23 @@ fn play_once(
 
         let time_ms = clock.time_ms() as f64;
         let chart_time = time_ms - f64::from(opts.offset_ms);
+        let t_i = time_ms.round() as i32;
 
         if !paused {
-            let events = state.update(time_ms.round() as i32);
+            if opts.autoplay {
+                let auto_evs = state.autoplay_at(t_i);
+                let mut hit = false;
+                for ev in &auto_evs {
+                    if ev.is_hit {
+                        hit = true;
+                        flashes.trigger_judgment(ev.column as usize, ev.judgment, frame_start);
+                    }
+                }
+                if hit {
+                    hitsound.play(&audio);
+                }
+            }
+            let events = state.update(t_i);
             let mut hit = false;
             for ev in &events {
                 if ev.is_hit {
@@ -378,44 +395,46 @@ fn play_once(
                 }
             }
 
-            if let Some(col) = column_for_key(&keys, key.code) {
-                let t = clock.time_ms();
-                match key.kind {
-                    KeyEventKind::Press => {
-                        let was_up = !state
-                            .keys_down
-                            .get(col as usize)
-                            .copied()
-                            .unwrap_or(true);
-                        match state.key_down(col, t) {
-                            Some(ev) if ev.is_hit => {
-                                flashes.trigger_judgment(
-                                    col as usize,
-                                    ev.judgment,
-                                    Instant::now(),
-                                );
-                                hitsound.play(&audio);
-                            }
-                            None if was_up => {
-                                // Empty press: white lane flash, no hitsound.
-                                flashes.trigger_empty(col as usize, Instant::now());
-                            }
-                            _ => {}
-                        }
-                    }
-                    KeyEventKind::Release => {
-                        if let Some(ev) = state.key_up(col, t) {
-                            if ev.is_hit {
-                                flashes.trigger_judgment(
-                                    col as usize,
-                                    ev.judgment,
-                                    Instant::now(),
-                                );
-                                hitsound.play(&audio);
+            // Lane keys ignored during autoplay (pause / skip / speed still work).
+            if !opts.autoplay {
+                if let Some(col) = column_for_key(&keys, key.code) {
+                    let t = clock.time_ms();
+                    match key.kind {
+                        KeyEventKind::Press => {
+                            let was_up = !state
+                                .keys_down
+                                .get(col as usize)
+                                .copied()
+                                .unwrap_or(true);
+                            match state.key_down(col, t) {
+                                Some(ev) if ev.is_hit => {
+                                    flashes.trigger_judgment(
+                                        col as usize,
+                                        ev.judgment,
+                                        Instant::now(),
+                                    );
+                                    hitsound.play(&audio);
+                                }
+                                None if was_up => {
+                                    flashes.trigger_empty(col as usize, Instant::now());
+                                }
+                                _ => {}
                             }
                         }
+                        KeyEventKind::Release => {
+                            if let Some(ev) = state.key_up(col, t) {
+                                if ev.is_hit {
+                                    flashes.trigger_judgment(
+                                        col as usize,
+                                        ev.judgment,
+                                        Instant::now(),
+                                    );
+                                    hitsound.play(&audio);
+                                }
+                            }
+                        }
+                        _ => {}
                     }
-                    _ => {}
                 }
             }
         }
@@ -479,6 +498,7 @@ fn play_once(
                 paused,
                 pause_sel,
                 show_skip,
+                autoplay: opts.autoplay,
                 scroll: &scroll_map,
             },
         );
@@ -549,8 +569,12 @@ fn play_once(
                 stats: &stats,
                 rating: final_rating,
                 offset_ms: opts.offset_ms,
-                footer: None,
-                footer_highlight: false,
+                footer: if opts.autoplay {
+                    Some("autoplay — score not saved")
+                } else {
+                    None
+                },
+                footer_highlight: opts.autoplay,
             },
         );
         {
@@ -584,8 +608,9 @@ pub fn load_and_play(
     scores: &mut ScoreBook,
 ) -> anyhow::Result<ScoreStats> {
     let beatmap = parse_osu_file(osu_path)?;
+    let autoplay = opts.autoplay;
     let (stats, completed, _title) = run_play(terminal, &beatmap, audio_path, theme, opts)?;
-    if completed {
+    if completed && !autoplay {
         scores.record_completion(&map_key_for(osu_path), &stats);
     }
     Ok(stats)

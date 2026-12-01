@@ -48,6 +48,7 @@ pub fn run_shell(
     scores: &mut ScoreBook,
     initial_filter: &str,
     start_in_select: bool,
+    initial_autoplay: bool,
 ) -> anyhow::Result<()> {
     input::enable_mouse()?;
     {
@@ -59,8 +60,11 @@ pub fn run_shell(
     let _ = input::drain_events();
 
     let mut entries = gather_entries(config)?;
+    let mut autoplay = initial_autoplay;
     let mut scene = if start_in_select && !entries.is_empty() {
-        Scene::Select(SelectScene::new(&entries, initial_filter))
+        let mut sel = SelectScene::new(&entries, initial_filter);
+        sel.autoplay = autoplay;
+        Scene::Select(sel)
     } else {
         Scene::Menu(MenuScene::default())
     };
@@ -184,7 +188,9 @@ pub fn run_shell(
                             entries = gather_entries(config)?;
                         }
                         if !entries.is_empty() {
-                            scene = Scene::Select(SelectScene::new(&entries, ""));
+                            let mut sel = SelectScene::new(&entries, "");
+                            sel.autoplay = autoplay;
+                            scene = Scene::Select(sel);
                         }
                     }
                     MenuAction::CopyLazer => {
@@ -210,11 +216,13 @@ pub fn run_shell(
                     let nav = sel.handle(&ev, &hits, &entries);
                     match nav {
                         SelectNav::Back => {
+                            autoplay = sel.autoplay;
                             sel.stop_preview();
                             let _ = stdout().write_all(kitty_image::delete_all().as_bytes());
                             scene = Scene::Menu(MenuScene::default());
                         }
                         SelectNav::OpenSettings => {
+                            autoplay = sel.autoplay;
                             sel.stop_preview();
                             let _ = stdout().write_all(kitty_image::delete_all().as_bytes());
                             overlay = Overlay::Settings {
@@ -225,13 +233,15 @@ pub fn run_shell(
                             };
                         }
                         SelectNav::Play(idx) => {
+                            autoplay = sel.autoplay;
                             let entry = entries.get(idx).cloned();
                             if let Some(e) = entry {
                                 if e.audio_available() {
                                     sel.stop_preview();
                                     let _ = stdout().write_all(kitty_image::delete_all().as_bytes());
                                     let _ = input::disable_mouse();
-                                    let opts = PlayOptions::from_config(config);
+                                    let mut opts = PlayOptions::from_config(config);
+                                    opts.autoplay = autoplay;
                                     let _ = load_and_play(
                                         terminal,
                                         &e.osu_path,

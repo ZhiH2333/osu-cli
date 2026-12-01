@@ -304,6 +304,54 @@ impl GameState {
         })
     }
 
+    /// Perfect autoplay step: press due notes and release finished holds at `time_ms`.
+    pub fn autoplay_at(&mut self, time_ms: i32) -> Vec<JudgmentEvent> {
+        let mut events = Vec::new();
+
+        // Release holds whose tails are due (exact end time → Perfect).
+        for col in 0..self.keys_down.len() {
+            let Some(idx) = self.holding[col] else {
+                continue;
+            };
+            let end = self.notes[idx]
+                .note
+                .end_ms
+                .unwrap_or(self.notes[idx].note.time_ms);
+            if time_ms >= end {
+                if let Some(ev) = self.key_up(col as u8, end) {
+                    events.push(ev);
+                }
+            }
+        }
+
+        // Press every pending head that has reached its hit time.
+        let mut due: Vec<(i32, u8, bool)> = self
+            .notes
+            .iter()
+            .filter(|n| n.phase == NotePhase::Pending && n.note.time_ms <= time_ms)
+            .map(|n| (n.note.time_ms, n.note.column, n.note.is_hold()))
+            .collect();
+        due.sort_by_key(|(t, col, _)| (*t, *col));
+
+        for (note_t, col, is_hold) in due {
+            let c = col as usize;
+            if c >= self.keys_down.len() || self.holding[c].is_some() {
+                continue;
+            }
+            if self.keys_down[c] {
+                self.keys_down[c] = false;
+            }
+            if let Some(ev) = self.key_down(col, note_t) {
+                events.push(ev);
+                if !is_hold {
+                    let _ = self.key_up(col, note_t);
+                }
+            }
+        }
+
+        events
+    }
+
     pub fn update(&mut self, time_ms: i32) -> Vec<JudgmentEvent> {
         let mut events = Vec::new();
         let late_miss = self.windows.late_miss_after();
@@ -436,6 +484,42 @@ mod tests {
             end_ms: None,
         }]);
         let state = GameState::new(&map);
+        assert!((state.stats.accuracy() - 100.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn autoplay_hits_taps_and_holds_perfect() {
+        let map = map_with(vec![
+            Note {
+                column: 0,
+                time_ms: 1000,
+                end_ms: None,
+            },
+            Note {
+                column: 1,
+                time_ms: 1100,
+                end_ms: Some(1300),
+            },
+        ]);
+        let mut state = GameState::new(&map);
+        assert!(state.autoplay_at(999).is_empty());
+        let at_tap = state.autoplay_at(1000);
+        assert_eq!(at_tap.len(), 1);
+        assert_eq!(at_tap[0].judgment, Judgment::Perfect);
+        let _ = state.update(1000);
+
+        let at_hold_start = state.autoplay_at(1100);
+        assert_eq!(at_hold_start.len(), 1);
+        assert_eq!(at_hold_start[0].judgment, Judgment::Perfect);
+        let _ = state.update(1100);
+
+        let at_hold_end = state.autoplay_at(1300);
+        assert_eq!(at_hold_end.len(), 1);
+        assert_eq!(at_hold_end[0].judgment, Judgment::Perfect);
+        let _ = state.update(1300);
+
+        assert_eq!(state.stats.perfect, 3);
+        assert_eq!(state.stats.miss, 0);
         assert!((state.stats.accuracy() - 100.0).abs() < 0.01);
     }
 

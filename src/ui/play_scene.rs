@@ -380,6 +380,7 @@ pub struct DrawPlayArgs<'a> {
     pub paused: bool,
     pub pause_sel: usize,
     pub show_skip: bool,
+    pub autoplay: bool,
     /// Chart SV / scroll-position map (1.0 SV ≈ 1 ms of scroll unit).
     pub scroll: &'a crate::beatmap::ScrollMap,
 }
@@ -586,6 +587,9 @@ pub fn draw_play(canvas: &mut PixelCanvas, args: &DrawPlayArgs<'_>) -> String {
         &format!("SPEED {:.1}x", args.scroll_speed),
         GRAY,
     );
+    if args.autoplay {
+        canvas.put_text(1, 6, "AUTOPLAY", GOLD);
+    }
 
     // Judgment popup: colored 300 / 200 / 50 (MAX 300 is rainbow).
     if let Some(j) = args.state.last_judgment {

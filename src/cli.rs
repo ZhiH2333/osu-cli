@@ -52,6 +52,9 @@ pub enum Commands {
         no_lazer: bool,
         #[arg(long)]
         offset: Option<i32>,
+        /// Hit notes automatically; do not save scores
+        #[arg(long, default_value_t = false)]
+        autoplay: bool,
     },
     /// Import an `.osz` into the local library
     Import {
@@ -113,6 +116,7 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
             songs,
             no_lazer,
             offset,
+            autoplay,
         } => {
             if let Some(s) = songs {
                 config.songs_dir = Some(s);
@@ -123,7 +127,7 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
             if let Some(o) = offset {
                 config.offset_ms = o;
             }
-            play_command(&mut config, target.as_deref())?;
+            play_command(&mut config, target.as_deref(), autoplay)?;
         }
         Commands::Import { osz } => {
             let dest = import_osz(&osz)?;
@@ -207,7 +211,7 @@ fn gather_entries(config: &Config) -> anyhow::Result<Vec<BeatmapEntry>> {
     Ok(entries)
 }
 
-fn play_command(config: &mut Config, target: Option<&str>) -> anyhow::Result<()> {
+fn play_command(config: &mut Config, target: Option<&str>, autoplay: bool) -> anyhow::Result<()> {
     let theme = Theme::default();
     let mut scores = ScoreBook::load();
 
@@ -218,7 +222,8 @@ fn play_command(config: &mut Config, target: Option<&str>) -> anyhow::Result<()>
             let map = parse_osu_file(&path)?;
             let audio =
                 resolve_audio_for_entry_path(config, &path, &map.audio_filename, map.beatmap_set_id)?;
-            let opts = PlayOptions::from_config(config);
+            let mut opts = PlayOptions::from_config(config);
+            opts.autoplay = autoplay;
             return with_terminal(|terminal| {
                 load_and_play(terminal, &path, &audio, &theme, opts, &mut scores)?;
                 Ok(())
@@ -243,7 +248,8 @@ fn play_command(config: &mut Config, target: Option<&str>) -> anyhow::Result<()>
                     e.display_name()
                 );
             }
-            let opts = PlayOptions::from_config(config);
+            let mut opts = PlayOptions::from_config(config);
+            opts.autoplay = autoplay;
             return with_terminal(|terminal| {
                 load_and_play(terminal, &e.osu_path, &e.audio_path, &theme, opts, &mut scores)?;
                 Ok(())
@@ -260,6 +266,7 @@ fn play_command(config: &mut Config, target: Option<&str>) -> anyhow::Result<()>
             &mut scores,
             &filter,
             start_in_select,
+            autoplay,
         )
     })
 }
