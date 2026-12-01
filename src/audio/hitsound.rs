@@ -12,11 +12,48 @@ use std::sync::Arc;
 use rodio::{Decoder, Source};
 
 use crate::audio::AudioPlayer;
-use crate::beatmap::{Note, SampleControl};
+use crate::beatmap::{HitCircle, Note, SampleControl};
 
 const EXTS: &[&str] = &[".wav", ".ogg", ".mp3", ".flac"];
 
 type Sample = (Arc<[f32]>, NonZeroU32);
+
+/// Hitsound parameters shared by mania notes and standard circles.
+#[derive(Debug, Clone)]
+pub struct HitSampleParams {
+    pub hit_sound: u8,
+    pub normal_set: u8,
+    pub addition_set: u8,
+    pub sample_index: u8,
+    pub sample_volume: u8,
+    pub custom_sample: Option<String>,
+}
+
+impl From<&Note> for HitSampleParams {
+    fn from(note: &Note) -> Self {
+        Self {
+            hit_sound: note.hit_sound,
+            normal_set: note.normal_set,
+            addition_set: note.addition_set,
+            sample_index: note.sample_index,
+            sample_volume: note.sample_volume,
+            custom_sample: note.custom_sample.clone(),
+        }
+    }
+}
+
+impl From<&HitCircle> for HitSampleParams {
+    fn from(circle: &HitCircle) -> Self {
+        Self {
+            hit_sound: circle.hit_sound,
+            normal_set: circle.normal_set,
+            addition_set: circle.addition_set,
+            sample_index: circle.sample_index,
+            sample_volume: circle.sample_volume,
+            custom_sample: circle.custom_sample.clone(),
+        }
+    }
+}
 
 pub struct HitSound {
     /// Stem → mono PCM (e.g. `soft-hitnormal`, `soft-hitnormal2`, or custom basename).
@@ -94,27 +131,37 @@ impl HitSound {
 
     /// Play samples for a judged note head using map files when present.
     pub fn play_note(&self, audio: &AudioPlayer, note: &Note, ctrl: SampleControl) {
-        let vol_pct = if note.sample_volume > 0 {
-            note.sample_volume
+        self.play_hit(audio, &HitSampleParams::from(note), ctrl);
+    }
+
+    /// Play samples for a judged standard circle.
+    pub fn play_circle(&self, audio: &AudioPlayer, circle: &HitCircle, ctrl: SampleControl) {
+        self.play_hit(audio, &HitSampleParams::from(circle), ctrl);
+    }
+
+    /// Play samples from shared hit-sample parameters.
+    pub fn play_hit(&self, audio: &AudioPlayer, sample: &HitSampleParams, ctrl: SampleControl) {
+        let vol_pct = if sample.sample_volume > 0 {
+            sample.sample_volume
         } else {
             ctrl.volume.max(1)
         };
         let note_vol = self.master_volume * (f32::from(vol_pct) / 100.0);
 
-        if let Some(name) = note.custom_sample.as_deref() {
+        if let Some(name) = sample.custom_sample.as_deref() {
             if self.play_named(audio, name, note_vol) {
                 return;
             }
         }
 
-        let normal_set = resolve_set(note.normal_set, ctrl.sample_set);
-        let addition_set = if note.addition_set == 0 {
+        let normal_set = resolve_set(sample.normal_set, ctrl.sample_set);
+        let addition_set = if sample.addition_set == 0 {
             normal_set
         } else {
-            resolve_set(note.addition_set, ctrl.sample_set)
+            resolve_set(sample.addition_set, ctrl.sample_set)
         };
-        let index = if note.sample_index > 0 {
-            note.sample_index
+        let index = if sample.sample_index > 0 {
+            sample.sample_index
         } else {
             ctrl.sample_index
         };
@@ -122,7 +169,7 @@ impl HitSound {
         // Always give key feedback with hitnormal (layered), then additions.
         self.play_kind(audio, normal_set, "normal", index, note_vol);
 
-        let bits = note.hit_sound;
+        let bits = sample.hit_sound;
         if bits & 2 != 0 {
             self.play_kind(audio, addition_set, "whistle", index, note_vol);
         }
