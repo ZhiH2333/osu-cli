@@ -17,11 +17,19 @@ pub enum MenuAction {
 
 pub struct MenuScene {
     cursor: usize,
+    /// Esc / Exit asks before leaving.
+    confirm_quit: bool,
+    /// 0 = Stay, 1 = Quit
+    confirm_sel: usize,
 }
 
 impl Default for MenuScene {
     fn default() -> Self {
-        Self { cursor: 0 }
+        Self {
+            cursor: 0,
+            confirm_quit: false,
+            confirm_sel: 0,
+        }
     }
 }
 
@@ -68,12 +76,57 @@ impl MenuScene {
             "↑↓ Enter · P Solo · L Copy · O Settings · Esc Quit",
             palette::TEXT_DIM,
         );
+
+        if self.confirm_quit {
+            self.draw_confirm(canvas, hits, cols, rows);
+        }
+    }
+
+    fn draw_confirm(&self, canvas: &mut PixelCanvas, hits: &mut HitMap, cols: i32, rows: i32) {
+        canvas.fill_cells(0, 0, cols - 1, rows - 1, palette::BG_OVERLAY);
+        let panel_w = 28.min(cols - 4).max(20);
+        let panel_h = 8;
+        let px = (cols - panel_w) / 2;
+        let py = (rows - panel_h) / 2;
+        draw_panel(canvas, Rect::new(px, py, panel_w, panel_h), 1, palette::BG_PANEL);
+        let title = "Quit mania-cli?";
+        draw_label(
+            canvas,
+            px + (panel_w - title.len() as i32) / 2,
+            py + 1,
+            title,
+            palette::TEXT,
+        );
+        draw_label(
+            canvas,
+            px + 2,
+            py + 3,
+            "↑↓ Enter · Esc cancel",
+            palette::TEXT_DIM,
+        );
+        let choices = [(HitId::MenuExitCancel, "Stay"), (HitId::MenuExitConfirm, "Quit")];
+        for (i, (id, label)) in choices.iter().enumerate() {
+            draw_list_row(
+                canvas,
+                hits,
+                *id,
+                Rect::new(px + 4, py + 5 + i as i32, panel_w - 8, 1),
+                label,
+                self.confirm_sel == i,
+            );
+        }
     }
 
     pub fn handle(&mut self, ev: &ShellEvent, hits: &HitMap) -> MenuAction {
+        if self.confirm_quit {
+            return self.handle_confirm(ev, hits);
+        }
         match ev {
             ShellEvent::Key(k) => match k.code {
-                crossterm::event::KeyCode::Esc => MenuAction::Quit,
+                crossterm::event::KeyCode::Esc => {
+                    self.open_confirm();
+                    MenuAction::None
+                }
                 crossterm::event::KeyCode::Char('p') | crossterm::event::KeyCode::Char('P') => {
                     MenuAction::Solo
                 }
@@ -93,7 +146,14 @@ impl MenuScene {
                     }
                     MenuAction::None
                 }
-                crossterm::event::KeyCode::Enter => self.action_at(self.cursor),
+                crossterm::event::KeyCode::Enter => {
+                    if self.cursor == 3 {
+                        self.open_confirm();
+                        MenuAction::None
+                    } else {
+                        self.action_at(self.cursor)
+                    }
+                }
                 _ => MenuAction::None,
             },
             ShellEvent::Click { col, row } => match hits.hit(*col as i32, *row as i32) {
@@ -111,9 +171,62 @@ impl MenuScene {
                 }
                 Some(HitId::MenuExit) => {
                     self.cursor = 3;
-                    MenuAction::Quit
+                    self.open_confirm();
+                    MenuAction::None
                 }
                 _ => MenuAction::None,
+            },
+            _ => MenuAction::None,
+        }
+    }
+
+    fn open_confirm(&mut self) {
+        self.confirm_quit = true;
+        self.confirm_sel = 0;
+    }
+
+    fn handle_confirm(&mut self, ev: &ShellEvent, hits: &HitMap) -> MenuAction {
+        match ev {
+            ShellEvent::Key(k) => match k.code {
+                crossterm::event::KeyCode::Esc => {
+                    self.confirm_quit = false;
+                    MenuAction::None
+                }
+                crossterm::event::KeyCode::Up => {
+                    self.confirm_sel = 0;
+                    MenuAction::None
+                }
+                crossterm::event::KeyCode::Down => {
+                    self.confirm_sel = 1;
+                    MenuAction::None
+                }
+                crossterm::event::KeyCode::Char('y') | crossterm::event::KeyCode::Char('Y') => {
+                    MenuAction::Quit
+                }
+                crossterm::event::KeyCode::Char('n') | crossterm::event::KeyCode::Char('N') => {
+                    self.confirm_quit = false;
+                    MenuAction::None
+                }
+                crossterm::event::KeyCode::Enter => {
+                    if self.confirm_sel == 1 {
+                        MenuAction::Quit
+                    } else {
+                        self.confirm_quit = false;
+                        MenuAction::None
+                    }
+                }
+                _ => MenuAction::None,
+            },
+            ShellEvent::Click { col, row } => match hits.hit(*col as i32, *row as i32) {
+                Some(HitId::MenuExitConfirm) => MenuAction::Quit,
+                Some(HitId::MenuExitCancel) => {
+                    self.confirm_quit = false;
+                    MenuAction::None
+                }
+                _ => {
+                    self.confirm_quit = false;
+                    MenuAction::None
+                }
             },
             _ => MenuAction::None,
         }

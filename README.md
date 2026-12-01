@@ -58,7 +58,7 @@ Keyboard-first hub (mouse still works as secondary):
 | `P` | Solo → song select |
 | `L` | Copy Lazer → `library/Lazer/` |
 | `O` | Settings |
-| Esc | Exit |
+| Esc | Quit (asks to confirm) |
 
 ### Song select
 

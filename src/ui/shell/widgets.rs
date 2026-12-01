@@ -10,6 +10,8 @@ pub enum HitId {
     MenuCopyLazer,
     MenuSettings,
     MenuExit,
+    MenuExitCancel,
+    MenuExitConfirm,
     CopyDismiss,
     SelectSort,
     SelectGroup,
