@@ -10,6 +10,9 @@ use crate::game::rating::{osu_estimate_star_rating, quaver_difficulty};
 use super::BeatmapEntry;
 
 fn stars_for(map: &Beatmap) -> f32 {
+    if map.is_standard() {
+        return 0.0;
+    }
     let notes: Vec<(i32, Option<i32>, u8)> = map
         .notes
         .iter()
@@ -64,7 +67,14 @@ pub fn scan_directory(root: &Path) -> Vec<BeatmapEntry> {
 pub fn entry_from_map(map: Beatmap, osu_path: &Path) -> Option<BeatmapEntry> {
     let dir = osu_path.parent()?.to_path_buf();
     let audio_path = dir.join(&map.audio_filename);
-    let hold_count = map.notes.iter().filter(|n| n.is_hold()).count();
+    let (note_count, hold_count) = if map.is_standard() {
+        (map.circles.len(), 0)
+    } else {
+        (
+            map.notes.len(),
+            map.notes.iter().filter(|n| n.is_hold()).count(),
+        )
+    };
     let cover_path = map
         .background_filename
         .as_ref()
@@ -76,9 +86,10 @@ pub fn entry_from_map(map: Beatmap, osu_path: &Path) -> Option<BeatmapEntry> {
         title: map.title,
         version: map.version,
         creator: map.creator,
+        mode: map.mode,
         key_count: map.key_count,
         overall_difficulty: map.overall_difficulty,
-        note_count: map.notes.len(),
+        note_count,
         hold_count,
         osu_path: osu_path.to_path_buf(),
         audio_path,

@@ -101,9 +101,9 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
             for e in entries.iter().filter(|e| q.is_empty() || e.matches_query(&q)) {
                 let audio = if e.audio_available() { "ok" } else { "missing" };
                 println!(
-                    "[{:?}|{}K|OD{:.1}|n{}|audio:{}] {}",
+                    "[{:?}|{}|OD{:.1}|n{}|audio:{}] {}",
                     e.source,
-                    e.key_count,
+                    e.mode_label(),
                     e.overall_difficulty,
                     e.note_count,
                     audio,

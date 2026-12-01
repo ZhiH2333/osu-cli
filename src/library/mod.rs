@@ -24,6 +24,8 @@ pub struct BeatmapEntry {
     pub title: String,
     pub version: String,
     pub creator: String,
+    /// `0` = osu!standard, `3` = osu!mania.
+    pub mode: u8,
     pub key_count: u8,
     pub overall_difficulty: f32,
     pub note_count: usize,
@@ -36,11 +38,23 @@ pub struct BeatmapEntry {
     pub beatmap_set_id: Option<i64>,
     /// From `.osu` PreviewTime; `< 0` means unknown / start.
     pub preview_time: i32,
-    /// Estimated osu!mania star rating (`quaver_diff / 4.4`).
+    /// Estimated star rating (mania: quaver/4.4; standard MVP: 0).
     pub stars: f32,
 }
 
 impl BeatmapEntry {
+    pub fn is_standard(&self) -> bool {
+        self.mode == 0
+    }
+
+    pub fn mode_label(&self) -> String {
+        if self.is_standard() {
+            "std".to_string()
+        } else {
+            format!("{}K", self.key_count)
+        }
+    }
+
     pub fn display_name(&self) -> String {
         format!("{} - {} [{}]", self.artist, self.title, self.version)
     }

@@ -162,8 +162,10 @@ impl SelectScene {
                         set_i: si,
                         entry_i: Some(di),
                         label: format!(
-                            "  [{}K] {}  {:.2}★",
-                            e.key_count, e.version, e.stars
+                            "  [{}] {}  {:.2}★",
+                            e.mode_label(),
+                            e.version,
+                            e.stars
                         ),
                     });
                 }
@@ -394,16 +396,23 @@ impl SelectScene {
         );
         y += 2;
         let taps = e.note_count.saturating_sub(e.hold_count);
-        draw_label(
-            canvas,
-            inner.x,
-            y,
-            &format!(
-                "{}K   SN {}   LN {}   OD {:.1}",
-                e.key_count, taps, e.hold_count, e.overall_difficulty
-            ),
-            palette::TEXT_DIM,
-        );
+        let stats = if e.is_standard() {
+            format!(
+                "{}   circles {}   OD {:.1}",
+                e.mode_label(),
+                e.note_count,
+                e.overall_difficulty
+            )
+        } else {
+            format!(
+                "{}   SN {}   LN {}   OD {:.1}",
+                e.mode_label(),
+                taps,
+                e.hold_count,
+                e.overall_difficulty
+            )
+        };
+        draw_label(canvas, inner.x, y, &stats, palette::TEXT_DIM);
         y += 3;
         draw_label(canvas, inner.x, y, "Personal Records", palette::ACCENT);
         y += 2;

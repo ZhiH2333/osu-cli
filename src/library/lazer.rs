@@ -19,6 +19,9 @@ use crate::game::rating::{osu_estimate_star_rating, quaver_difficulty};
 use super::{BeatmapEntry, BeatmapSource};
 
 fn stars_for(map: &Beatmap) -> f32 {
+    if map.is_standard() {
+        return 0.0;
+    }
     let notes: Vec<(i32, Option<i32>, u8)> = map
         .notes
         .iter()
@@ -93,14 +96,28 @@ pub fn scan_lazer_mania(store: &LazerStore) -> Vec<BeatmapEntry> {
             .and_then(|n| n.to_str())
             .unwrap_or("")
             .to_string();
-        let chart_end_ms = map
-            .notes
-            .iter()
-            .map(|n| n.end_ms.unwrap_or(n.time_ms))
-            .max()
-            .unwrap_or(0);
+        let chart_end_ms = if map.is_standard() {
+            map.circles
+                .iter()
+                .map(|c| c.time_ms)
+                .max()
+                .unwrap_or(0)
+        } else {
+            map.notes
+                .iter()
+                .map(|n| n.end_ms.unwrap_or(n.time_ms))
+                .max()
+                .unwrap_or(0)
+        };
 
-        let hold_count = map.notes.iter().filter(|n| n.is_hold()).count();
+        let (note_count, hold_count) = if map.is_standard() {
+            (map.circles.len(), 0)
+        } else {
+            (
+                map.notes.len(),
+                map.notes.iter().filter(|n| n.is_hold()).count(),
+            )
+        };
         let stars = stars_for(&map);
         pending.push((
             BeatmapEntry {
@@ -108,9 +125,10 @@ pub fn scan_lazer_mania(store: &LazerStore) -> Vec<BeatmapEntry> {
                 title: map.title,
                 version: map.version,
                 creator: map.creator,
+                mode: map.mode,
                 key_count: map.key_count,
                 overall_difficulty: map.overall_difficulty,
-                note_count: map.notes.len(),
+                note_count,
                 hold_count,
                 osu_path: path.to_path_buf(),
                 audio_path: store.files_dir().join("__missing_audio__"),
