@@ -16,7 +16,7 @@ Prints:
 { "<beatmapContentSha256>": "<audioFileSha256>", ... }
 ```
 
-Mania beatmaps only.
+Mania and osu!standard beatmaps only (taiko/catch skipped).
 
 ### Export sets
 
@@ -24,7 +24,7 @@ Mania beatmaps only.
 lazer-realm-audio export-sets <client.realm>
 ```
 
-Prints a JSON array of mania beatmap sets for materialising into classic folders:
+Prints a JSON array of mania/standard beatmap sets for materialising into classic folders:
 
 ```json
 [

@@ -1,4 +1,4 @@
-//! Materialise osu!(lazer) mania sets into classic folders under `library/Lazer/`.
+//! Materialise osu!(lazer) mania/standard sets into classic folders under `library/Lazer/`.
 //!
 //! Reads set/file lists via `lazer-realm-audio export-sets`, then hard-links
 //! (copy fallback) blobs from the hashed `files/` store.
@@ -71,7 +71,7 @@ pub fn resolve_lazer_data_dir(configured: &Path) -> PathBuf {
     configured.to_path_buf()
 }
 
-/// Copy mania sets from lazer hashed storage into `library/Lazer/`.
+/// Copy mania + standard sets from lazer hashed storage into `library/Lazer/`.
 ///
 /// Existing destination folders are skipped. `on_progress` receives short status lines.
 pub fn import_lazer_maps(
@@ -93,7 +93,7 @@ pub fn import_lazer_maps(
 
     on_progress("reading client.realm…");
     let sets = load_export_sets(&realm_src)?;
-    on_progress(&format!("found {} mania set(s)", sets.len()));
+    on_progress(&format!("found {} mania/standard set(s)", sets.len()));
 
     let mut stats = LazerImportStats::default();
     for (i, set) in sets.iter().enumerate() {

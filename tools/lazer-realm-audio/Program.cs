@@ -7,12 +7,16 @@ using Realms;
 /// Read-only osu!(lazer) realm helper.
 ///
 ///   lazer-realm-audio &lt;client.realm&gt;
-///       → JSON map: beatmap content hash → audio file hash (mania only)
+///       → JSON map: beatmap content hash → audio file hash (mania + osu/standard)
 ///
 ///   lazer-realm-audio export-sets &lt;client.realm&gt;
-///       → JSON array of mania beatmap sets with file hash + filename pairs
+///       → JSON array of mania/standard beatmap sets with file hash + filename pairs
 /// </summary>
 const int LazerSchemaVersion = 52;
+
+static bool IsExportableRuleset(string? shortName) =>
+    string.Equals(shortName, "mania", StringComparison.OrdinalIgnoreCase)
+    || string.Equals(shortName, "osu", StringComparison.OrdinalIgnoreCase);
 
 if (args.Length < 1)
 {
@@ -84,8 +88,7 @@ static int ExportAudioMap(Realm realm)
         if (beatmap.Hidden)
             continue;
 
-        var shortName = beatmap.Ruleset?.ShortName;
-        if (!string.Equals(shortName, "mania", StringComparison.OrdinalIgnoreCase))
+        if (!IsExportableRuleset(beatmap.Ruleset?.ShortName))
             continue;
 
         var osuHash = beatmap.Hash;
@@ -134,16 +137,16 @@ static int ExportSets(Realm realm)
         if (set.DeletePending)
             continue;
 
-        var hasMania = false;
+        var hasExportable = false;
         foreach (var b in set.Beatmaps)
         {
-            if (string.Equals(b.Ruleset?.ShortName, "mania", StringComparison.OrdinalIgnoreCase))
+            if (IsExportableRuleset(b.Ruleset?.ShortName))
             {
-                hasMania = true;
+                hasExportable = true;
                 break;
             }
         }
-        if (!hasMania)
+        if (!hasExportable)
             continue;
 
         var files = new List<object>();

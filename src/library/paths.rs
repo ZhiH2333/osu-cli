@@ -19,7 +19,7 @@ pub fn library_dir() -> Result<PathBuf, io::Error> {
     Ok(dir)
 }
 
-/// Classic-layout copies of lazer mania sets (`library/Lazer/<set>/`).
+/// Classic-layout copies of lazer mania/standard sets (`library/Lazer/<set>/`).
 pub fn library_lazer_dir() -> Result<PathBuf, io::Error> {
     let dir = library_dir()?.join("Lazer");
     fs::create_dir_all(&dir)?;
