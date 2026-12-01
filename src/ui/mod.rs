@@ -9,6 +9,7 @@ pub mod result;
 pub mod select;
 pub mod settings;
 pub mod shell;
+pub mod standard_play;
 pub mod standard_scene;
 
 pub use play::{load_and_play, PlayOptions};

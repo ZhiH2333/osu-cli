@@ -239,7 +239,10 @@ pub fn run_shell(
                                 if e.audio_available() {
                                     sel.stop_preview();
                                     let _ = stdout().write_all(kitty_image::delete_all().as_bytes());
-                                    let _ = input::disable_mouse();
+                                    // Mania play ignores mouse; standard needs it for aiming.
+                                    if !e.is_standard() {
+                                        let _ = input::disable_mouse();
+                                    }
                                     let mut opts = PlayOptions::from_config(config);
                                     opts.autoplay = autoplay;
                                     let _ = load_and_play(

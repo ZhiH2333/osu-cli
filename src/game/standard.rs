@@ -104,6 +104,13 @@ impl StandardGameState {
         self.circles.len()
     }
 
+    pub fn remaining_circles(&self) -> usize {
+        self.circles
+            .iter()
+            .filter(|c| c.phase == CirclePhase::Pending)
+            .count()
+    }
+
     pub fn next_pending(&self) -> Option<&HitCircle> {
         self.circles
             .get(self.next_idx)

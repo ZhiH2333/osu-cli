@@ -157,7 +157,7 @@ fn play_loop(
     }
 }
 
-enum PlayOutcome {
+pub(crate) enum PlayOutcome {
     Finished(ScoreStats),
     Quit,
     Retry,
@@ -171,6 +171,11 @@ fn play_once(
     opts: &PlayOptions,
     scroll_speed: &mut f32,
 ) -> anyhow::Result<PlayOutcome> {
+    if beatmap.is_standard() {
+        return crate::ui::standard_play::play_once_standard(
+            beatmap, audio_path, map_dir, title, opts,
+        );
+    }
     let lead_in = beatmap.effective_lead_in_ms().max(2000);
     let audio = AudioPlayer::open(audio_path, lead_in)?;
     audio.set_volume(opts.music_volume);
