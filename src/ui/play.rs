@@ -267,27 +267,24 @@ fn play_once(
         if !paused {
             if opts.autoplay {
                 let auto_evs = state.autoplay_at(t_i);
-                let mut hit = false;
                 for ev in &auto_evs {
                     if ev.is_hit {
-                        hit = true;
                         flashes.trigger_judgment(ev.column as usize, ev.judgment, frame_start);
                     }
-                }
-                if hit {
-                    hitsound.play(&audio);
+                    if let Some(note) = &ev.sample_note {
+                        hitsound.play_note(
+                            &audio,
+                            note,
+                            beatmap.sample_control_at(note.time_ms),
+                        );
+                    }
                 }
             }
             let events = state.update(t_i);
-            let mut hit = false;
             for ev in &events {
                 if ev.is_hit {
-                    hit = true;
                     flashes.trigger_judgment(ev.column as usize, ev.judgment, frame_start);
                 }
-            }
-            if hit {
-                hitsound.play(&audio);
             }
         }
 
@@ -413,7 +410,15 @@ fn play_once(
                                         ev.judgment,
                                         Instant::now(),
                                     );
-                                    hitsound.play(&audio);
+                                    if let Some(note) = &ev.sample_note {
+                                        hitsound.play_note(
+                                            &audio,
+                                            note,
+                                            beatmap.sample_control_at(note.time_ms),
+                                        );
+                                    } else {
+                                        hitsound.play(&audio);
+                                    }
                                 }
                                 None if was_up => {
                                     flashes.trigger_empty(col as usize, Instant::now());
@@ -429,7 +434,6 @@ fn play_once(
                                         ev.judgment,
                                         Instant::now(),
                                     );
-                                    hitsound.play(&audio);
                                 }
                             }
                         }

@@ -280,28 +280,63 @@ fn parse_hit_object(line: &str, key_count: u8) -> Result<Note, ParseError> {
     let obj_type: u8 = parts[3]
         .parse()
         .map_err(|_| ParseError::InvalidHitObject(line.to_string()))?;
+    let hit_sound: u8 = parts[4].parse().unwrap_or(0);
 
     let column = column_from_x(x, key_count);
     let is_hold = obj_type & 128 != 0;
 
-    let end_ms = if is_hold {
+    let (end_ms, sample_raw) = if is_hold {
         let extra = parts
             .get(5)
             .ok_or_else(|| ParseError::InvalidHitObject(line.to_string()))?;
-        let end_raw = extra.split(':').next().unwrap_or("");
+        let mut segs = extra.splitn(2, ':');
+        let end_raw = segs.next().unwrap_or("");
         let end: i32 = end_raw
             .parse()
             .map_err(|_| ParseError::InvalidHitObject(line.to_string()))?;
-        Some(end)
+        (Some(end), segs.next().unwrap_or(""))
     } else {
-        None
+        (None, parts.get(5).copied().unwrap_or(""))
     };
+
+    let (normal_set, addition_set, sample_index, sample_volume, custom_sample) =
+        parse_hit_sample(sample_raw);
 
     Ok(Note {
         column,
         time_ms,
         end_ms,
+        hit_sound,
+        normal_set,
+        addition_set,
+        sample_index,
+        sample_volume,
+        custom_sample,
     })
+}
+
+/// `normalSet:additionSet:index:volume:filename`
+fn parse_hit_sample(raw: &str) -> (u8, u8, u8, u8, Option<String>) {
+    if raw.is_empty() {
+        return (0, 0, 0, 0, None);
+    }
+    let parts: Vec<&str> = raw.split(':').collect();
+    let normal_set = parts.first().and_then(|s| s.parse().ok()).unwrap_or(0);
+    let addition_set = parts.get(1).and_then(|s| s.parse().ok()).unwrap_or(0);
+    let sample_index = parts.get(2).and_then(|s| s.parse().ok()).unwrap_or(0);
+    let sample_volume = parts.get(3).and_then(|s| s.parse().ok()).unwrap_or(0);
+    let custom = parts
+        .get(4)
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string());
+    (
+        normal_set,
+        addition_set,
+        sample_index,
+        sample_volume,
+        custom,
+    )
 }
 
 #[cfg(test)]

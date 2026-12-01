@@ -130,6 +130,8 @@ pub struct JudgmentEvent {
     pub err_ms: f64,
     /// True when this event should trigger hit flash / hitsound (non-Miss).
     pub is_hit: bool,
+    /// When set, play this note's map/default hitsamples.
+    pub sample_note: Option<Note>,
 }
 
 pub struct GameState {
@@ -255,6 +257,7 @@ impl GameState {
             time_ms,
             err_ms: err,
             is_hit: judgment != Judgment::Miss,
+            sample_note: Some(self.notes[idx].note.clone()),
         })
     }
 
@@ -287,6 +290,7 @@ impl GameState {
                 time_ms,
                 err_ms: 0.0,
                 is_hit: false,
+                sample_note: None,
             });
         }
 
@@ -301,6 +305,7 @@ impl GameState {
             time_ms,
             err_ms: err,
             is_hit: judgment != Judgment::Miss,
+            sample_note: None,
         })
     }
 
@@ -369,6 +374,7 @@ impl GameState {
                             time_ms,
                             err_ms: 0.0,
                             is_hit: false,
+                            sample_note: None,
                         });
                         if self.notes[i].note.is_hold() {
                             events.push(JudgmentEvent {
@@ -377,6 +383,7 @@ impl GameState {
                                 time_ms,
                                 err_ms: 0.0,
                                 is_hit: false,
+                                sample_note: None,
                             });
                         }
                     }
@@ -399,6 +406,7 @@ impl GameState {
                             time_ms,
                             err_ms: 0.0,
                             is_hit: true,
+                            sample_note: None,
                         });
                     }
                 }
@@ -447,11 +455,7 @@ mod tests {
 
     #[test]
     fn tap_perfect() {
-        let map = map_with(vec![Note {
-            column: 0,
-            time_ms: 1000,
-            end_ms: None,
-        }]);
+        let map = map_with(vec![Note::tap(0, 1000)]);
         let mut state = GameState::new(&map);
         let ev = state.key_down(0, 1000).unwrap();
         assert_eq!(ev.judgment, Judgment::Perfect);
@@ -464,11 +468,7 @@ mod tests {
 
     #[test]
     fn tap_great_at_40ms() {
-        let map = map_with(vec![Note {
-            column: 0,
-            time_ms: 1000,
-            end_ms: None,
-        }]);
+        let map = map_with(vec![Note::tap(0, 1000)]);
         let mut state = GameState::new(&map);
         assert_eq!(state.key_down(0, 1040).unwrap().judgment, Judgment::Great);
         assert_eq!(state.stats.score, 200);
@@ -478,11 +478,7 @@ mod tests {
 
     #[test]
     fn accuracy_starts_at_100() {
-        let map = map_with(vec![Note {
-            column: 0,
-            time_ms: 1000,
-            end_ms: None,
-        }]);
+        let map = map_with(vec![Note::tap(0, 1000)]);
         let state = GameState::new(&map);
         assert!((state.stats.accuracy() - 100.0).abs() < 0.01);
     }
@@ -490,16 +486,8 @@ mod tests {
     #[test]
     fn autoplay_hits_taps_and_holds_perfect() {
         let map = map_with(vec![
-            Note {
-                column: 0,
-                time_ms: 1000,
-                end_ms: None,
-            },
-            Note {
-                column: 1,
-                time_ms: 1100,
-                end_ms: Some(1300),
-            },
+            Note::tap(0, 1000),
+            Note::hold(1, 1100, 1300),
         ]);
         let mut state = GameState::new(&map);
         assert!(state.autoplay_at(999).is_empty());
@@ -525,11 +513,7 @@ mod tests {
 
     #[test]
     fn late_miss() {
-        let map = map_with(vec![Note {
-            column: 1,
-            time_ms: 1000,
-            end_ms: None,
-        }]);
+        let map = map_with(vec![Note::tap(1, 1000)]);
         let mut state = GameState::new(&map);
         let events = state.update(2000);
         assert_eq!(events.len(), 1);
@@ -540,11 +524,7 @@ mod tests {
 
     #[test]
     fn hold_head_and_auto_tail() {
-        let map = map_with(vec![Note {
-            column: 2,
-            time_ms: 1000,
-            end_ms: Some(1500),
-        }]);
+        let map = map_with(vec![Note::hold(2, 1000, 1500)]);
         let mut state = GameState::new(&map);
         let head = state.key_down(2, 1000).unwrap();
         assert_eq!(head.judgment, Judgment::Perfect);
@@ -558,11 +538,7 @@ mod tests {
 
     #[test]
     fn hold_early_release_miss() {
-        let map = map_with(vec![Note {
-            column: 2,
-            time_ms: 1000,
-            end_ms: Some(1500),
-        }]);
+        let map = map_with(vec![Note::hold(2, 1000, 1500)]);
         let mut state = GameState::new(&map);
         state.key_down(2, 1000).unwrap();
         let tail = state.key_up(2, 1200).unwrap();
@@ -571,11 +547,7 @@ mod tests {
 
     #[test]
     fn hold_head_miss_counts_two() {
-        let map = map_with(vec![Note {
-            column: 0,
-            time_ms: 1000,
-            end_ms: Some(1500),
-        }]);
+        let map = map_with(vec![Note::hold(0, 1000, 1500)]);
         let mut state = GameState::new(&map);
         let events = state.update(1200);
         assert_eq!(events.len(), 2);
@@ -585,16 +557,8 @@ mod tests {
     #[test]
     fn all_perfect_grade_ss() {
         let map = map_with(vec![
-            Note {
-                column: 0,
-                time_ms: 1000,
-                end_ms: None,
-            },
-            Note {
-                column: 1,
-                time_ms: 1100,
-                end_ms: None,
-            },
+            Note::tap(0, 1000),
+            Note::tap(1, 1100),
         ]);
         let mut state = GameState::new(&map);
         state.key_down(0, 1000).unwrap();
