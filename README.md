@@ -1,6 +1,6 @@
 # mania-cli
 
-Terminal osu!mania player for local beatmaps, plus an **osu!standard circle MVP** (hit circles only). Scans your import library, optional classic `Songs/` folder, and osu!(lazer) hashed storage.
+Terminal osu!mania player for local beatmaps, plus **osu!standard** (circles + sliders). Scans your import library, optional classic `Songs/` folder, and osu!(lazer) hashed storage.
 
 ## Requirements
 
@@ -14,14 +14,14 @@ Terminal osu!mania player for local beatmaps, plus an **osu!standard circle MVP*
 Main menu splits play into:
 
 - **osu!mania** (`M`) — lane charts (`[4K]` …)
-- **osu!standard** (`S`) — circle MVP (`[std]`)
+- **osu!standard** (`S`) — circles + sliders (`[std]`)
 
-### osu!standard MVP
+### osu!standard
 
-- Hit circles with approach rings (CS / AR / OD)
-- Aim with the mouse; click with **Z**, **X**, or **left mouse**
+- Hit circles and sliders with approach rings (CS / AR / OD); star rating via rosu-pp
+- Aim with the mouse; click/hold with **Z**, **X**, or **left mouse** (hold to follow sliders)
 - Autoplay (`--autoplay` or `A` in song select) — scores not saved
-- Sliders and spinners are skipped (not playable yet)
+- Spinners are still skipped
 
 ## Install / run
 
