@@ -14,20 +14,12 @@ use std::process::Command;
 use walkdir::WalkDir;
 
 use crate::beatmap::{parse_osu_file, Beatmap};
-use crate::game::rating::{osu_estimate_star_rating, quaver_difficulty};
+use crate::game::rating_stars::stars_for_beatmap;
 
 use super::{BeatmapEntry, BeatmapSource};
 
 fn stars_for(map: &Beatmap) -> f32 {
-    if map.is_standard() {
-        return 0.0;
-    }
-    let notes: Vec<(i32, Option<i32>, u8)> = map
-        .notes
-        .iter()
-        .map(|n| (n.time_ms, n.end_ms, n.column))
-        .collect();
-    osu_estimate_star_rating(quaver_difficulty(&notes, map.key_count, 1.0)) as f32
+    stars_for_beatmap(map)
 }
 
 /// Lazer install root (`.../Application Support/osu`).
@@ -97,22 +89,10 @@ pub fn scan_lazer_mania(store: &LazerStore) -> Vec<BeatmapEntry> {
             .and_then(|n| n.to_str())
             .unwrap_or("")
             .to_string();
-        let chart_end_ms = if map.is_standard() {
-            map.circles
-                .iter()
-                .map(|c| c.time_ms)
-                .max()
-                .unwrap_or(0)
-        } else {
-            map.notes
-                .iter()
-                .map(|n| n.end_ms.unwrap_or(n.time_ms))
-                .max()
-                .unwrap_or(0)
-        };
+        let chart_end_ms = map.last_object_ms().unwrap_or(0);
 
         let (note_count, hold_count) = if map.is_standard() {
-            (map.circles.len(), 0)
+            (map.circles.len() + map.sliders.len(), map.sliders.len())
         } else {
             (
                 map.notes.len(),
@@ -238,19 +218,7 @@ pub fn resolve_lazer_audio(
         }
     }
     let map = parse_osu_file(osu_path).ok()?;
-    let chart_end = if map.is_standard() {
-        map.circles
-            .iter()
-            .map(|c| c.time_ms)
-            .max()
-            .unwrap_or(0)
-    } else {
-        map.notes
-            .iter()
-            .map(|n| n.end_ms.unwrap_or(n.time_ms))
-            .max()
-            .unwrap_or(0)
-    };
+    let chart_end = map.last_object_ms().unwrap_or(0);
     let mut resolver = RealmAudioResolver::load(&store.realm_path()).ok()?;
     resolver.resolve_for_set(store, &[hash], audio_filename, chart_end)
 }

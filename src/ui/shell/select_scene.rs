@@ -419,10 +419,13 @@ impl SelectScene {
         y += 2;
         let taps = e.note_count.saturating_sub(e.hold_count);
         let stats = if e.is_standard() {
+            let slides = e.hold_count;
+            let circles = e.note_count.saturating_sub(slides);
             format!(
-                "{}  circles {}  CS {:.1}  AR {:.1}  OD {:.1}",
+                "{}  ○{}  /{}  CS {:.1}  AR {:.1}  OD {:.1}",
                 e.mode_label(),
-                e.note_count,
+                circles,
+                slides,
                 e.circle_size,
                 e.approach_rate,
                 e.overall_difficulty

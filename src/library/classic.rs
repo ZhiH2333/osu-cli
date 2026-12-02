@@ -5,20 +5,12 @@ use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
 
 use crate::beatmap::{parse_osu_file, Beatmap};
-use crate::game::rating::{osu_estimate_star_rating, quaver_difficulty};
+use crate::game::rating_stars::stars_for_beatmap;
 
 use super::BeatmapEntry;
 
 fn stars_for(map: &Beatmap) -> f32 {
-    if map.is_standard() {
-        return 0.0;
-    }
-    let notes: Vec<(i32, Option<i32>, u8)> = map
-        .notes
-        .iter()
-        .map(|n| (n.time_ms, n.end_ms, n.column))
-        .collect();
-    osu_estimate_star_rating(quaver_difficulty(&notes, map.key_count, 1.0)) as f32
+    stars_for_beatmap(map)
 }
 
 /// Recursively find mania `.osu` files under `root`.
@@ -68,7 +60,7 @@ pub fn entry_from_map(map: Beatmap, osu_path: &Path) -> Option<BeatmapEntry> {
     let dir = osu_path.parent()?.to_path_buf();
     let audio_path = dir.join(&map.audio_filename);
     let (note_count, hold_count) = if map.is_standard() {
-        (map.circles.len(), 0)
+        (map.circles.len() + map.sliders.len(), map.sliders.len())
     } else {
         (
             map.notes.len(),

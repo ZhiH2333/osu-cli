@@ -1,5 +1,6 @@
 pub mod judge;
 pub mod rating;
+pub mod rating_stars;
 pub mod standard;
 pub mod state;
 
