@@ -41,7 +41,7 @@ pub fn run_main_menu(terminal: &mut DefaultTerminal, theme: &Theme) -> std::io::
                 .split(area);
 
             let brand = Paragraph::new(Line::from(Span::styled(
-                "mania-cli",
+                "osu-cli",
                 theme.component.select.title,
             )))
             .alignment(Alignment::Center)

@@ -1,6 +1,6 @@
-# mania-cli
+# osu-cli
 
-Terminal osu!mania player for local beatmaps, plus **osu!standard** (circles + sliders). Scans your import library, optional classic `Songs/` folder, and osu!(lazer) hashed storage.
+Terminal osu! player for local **mania** and **standard** beatmaps. Scans your import library, optional classic `Songs/` folder, and osu!(lazer) hashed storage.
 
 ## Requirements
 
@@ -33,36 +33,36 @@ cargo run --release -- <command>
 
 ```bash
 # List mania maps (library + lazer by default)
-mania-cli list
-mania-cli list "freedom"
-mania-cli list --no-lazer
-mania-cli list --songs ~/osu/Songs
+osu-cli list
+osu-cli list "freedom"
+osu-cli list --no-lazer
+osu-cli list --songs ~/osu/Songs
 
 # Play — opens main menu (or direct path / unique query)
-mania-cli play
-mania-cli play "c.s.q.n"
-mania-cli play /path/to/map.osu
-mania-cli play --offset 20
+osu-cli play
+osu-cli play "c.s.q.n"
+osu-cli play /path/to/map.osu
+osu-cli play --offset 20
 
 # Import an .osz into the app library (guaranteed sibling audio)
-mania-cli import ./map.osz
+osu-cli import ./map.osz
 
 # Copy mania/standard sets from osu!(lazer) → library/Lazer/ (hardlink; needs realm tool)
-mania-cli import-lazer
-mania-cli import-lazer --copy
-mania-cli import-lazer --lazer "$HOME/Library/Application Support/osu"
+osu-cli import-lazer
+osu-cli import-lazer --copy
+osu-cli import-lazer --lazer "$HOME/Library/Application Support/osu"
 
 # Config
-mania-cli config
-mania-cli config --offset 15
-mania-cli config --songs ~/osu/Songs
-mania-cli config --lazer "$HOME/Library/Application Support/osu"
-mania-cli config --include-lazer false
+osu-cli config
+osu-cli config --offset 15
+osu-cli config --songs ~/osu/Songs
+osu-cli config --lazer "$HOME/Library/Application Support/osu"
+osu-cli config --include-lazer false
 ```
 
-Config file: `~/Library/Application Support/mania-cli/config.json` (macOS).
+Config file: `~/Library/Application Support/osu-cli/config.json` (macOS).
 
-## Main menu (`mania-cli play`)
+## Main menu (`osu-cli play`)
 
 Keyboard-first hub (mouse still works as secondary):
 
@@ -88,7 +88,7 @@ Keyboard-first hub (mouse still works as secondary):
 | `O` | Settings |
 | Esc | Exit search → clear query → back |
 
-CLI: `mania-cli play --autoplay` (or `A` in song select).
+CLI: `osu-cli play --autoplay` (or `A` in song select).
 
 ### Settings
 
@@ -125,13 +125,13 @@ cd tools/lazer-realm-audio
 dotnet build -c Release
 ```
 
-Optional: `export MANIA_LAZER_REALM_TOOL=.../bin/Release/net8.0/LazerRealmAudio`
+Optional: `export OSU_CLI_LAZER_REALM_TOOL=.../bin/Release/net8.0/LazerRealmAudio`
 
-If the tool is missing, mania-cli falls back to duration heuristics. See [tools/lazer-realm-audio/README.md](tools/lazer-realm-audio/README.md).
+If the tool is missing, osu-cli falls back to duration heuristics. See [tools/lazer-realm-audio/README.md](tools/lazer-realm-audio/README.md).
 
 ## How beatmaps are found
 
-1. **App library** — maps from `mania-cli import` / `import-lazer` (recommended; sibling audio)
+1. **App library** — maps from `osu-cli import` / `import-lazer` (recommended; sibling audio)
 2. **Classic Songs** — `--songs` or `config.songs_dir`
 3. **osu!(lazer)** — scans `files/` for mania `.osu`, resolves audio via realm file map (preferred) or heuristics
 

@@ -124,7 +124,7 @@ pub fn import_lazer_maps(
 
 fn load_export_sets(realm_src: &Path) -> Result<Vec<ExportSet>, LazerImportError> {
     let tmp = std::env::temp_dir().join(format!(
-        "mania-cli-realm-export-{}.copy",
+        "osu-cli-realm-export-{}.copy",
         std::process::id()
     ));
     fs::copy(realm_src, &tmp)?;

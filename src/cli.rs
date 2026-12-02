@@ -23,7 +23,7 @@ use crate::theme::Theme;
 use crate::ui::{load_and_play, run_shell, PlayOptions};
 
 #[derive(Debug, Parser)]
-#[command(name = "mania-cli", about = "Terminal osu!mania player for local beatmaps")]
+#[command(name = "osu-cli", about = "Terminal osu! player for local beatmaps")]
 pub struct Cli {
     #[command(subcommand)]
     pub command: Commands,
@@ -31,7 +31,7 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Commands {
-    /// List available mania beatmaps
+    /// List available beatmaps
     List {
         /// Optional filter query
         query: Option<String>,

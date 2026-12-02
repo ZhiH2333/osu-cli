@@ -49,7 +49,7 @@ impl MenuScene {
         let rows = canvas.rows();
         canvas.fill_cells(0, 0, cols - 1, rows - 1, palette::BG);
 
-        let title = "mania-cli";
+        let title = "osu-cli";
         let tx = (cols - title.len() as i32) / 2;
         draw_label(canvas, tx.max(0), rows / 5, title, palette::TEXT);
         let tag = "local osu! player";
@@ -92,7 +92,7 @@ impl MenuScene {
         let px = (cols - panel_w) / 2;
         let py = (rows - panel_h) / 2;
         draw_panel(canvas, Rect::new(px, py, panel_w, panel_h), 1, palette::BG_PANEL);
-        let title = "Quit mania-cli?";
+        let title = "Quit osu-cli?";
         draw_label(
             canvas,
             px + (panel_w - title.len() as i32) / 2,

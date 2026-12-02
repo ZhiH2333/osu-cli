@@ -60,4 +60,4 @@ dotnet run -c Release -- /tmp/client.realm.copy
 dotnet run -c Release -- export-sets /tmp/client.realm.copy
 ```
 
-Environment override used by mania-cli: `MANIA_LAZER_REALM_TOOL` pointing at the built executable.
+Environment override used by osu-cli: `OSU_CLI_LAZER_REALM_TOOL` pointing at the built executable.

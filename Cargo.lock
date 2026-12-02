@@ -1501,26 +1501,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dae608c151f68243f2b000364e1f7b186d9c29845f7d2d85bd31b9ad77ad552b"
 
 [[package]]
-name = "mania-cli"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "clap",
- "crossterm",
- "dirs",
- "image",
- "ratatui",
- "rodio",
- "rosu-pp",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "uuid",
- "walkdir",
- "zip",
-]
-
-[[package]]
 name = "maybe-rayon"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1927,6 +1907,26 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7bb71e1b3fa6ca1c61f383464aaf2bb0e2f8e772a1f01d486832464de363b951"
 dependencies = [
  "num-traits",
+]
+
+[[package]]
+name = "osu-cli"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "crossterm",
+ "dirs",
+ "image",
+ "ratatui",
+ "rodio",
+ "rosu-pp",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "uuid",
+ "walkdir",
+ "zip",
 ]
 
 [[package]]

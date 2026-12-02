@@ -4,11 +4,21 @@ use std::fs;
 use std::io;
 use std::path::PathBuf;
 
+const APP_DIR: &str = "osu-cli";
+const LEGACY_APP_DIR: &str = "mania-cli";
+
 pub fn data_dir() -> Result<PathBuf, io::Error> {
     let base = dirs::data_dir().ok_or_else(|| {
         io::Error::new(io::ErrorKind::NotFound, "could not resolve data directory")
     })?;
-    let dir = base.join("mania-cli");
+    let dir = base.join(APP_DIR);
+    if !dir.exists() {
+        let legacy = base.join(LEGACY_APP_DIR);
+        if legacy.exists() {
+            // One-time migrate from the old app folder name.
+            let _ = fs::rename(&legacy, &dir);
+        }
+    }
     fs::create_dir_all(&dir)?;
     Ok(dir)
 }

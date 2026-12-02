@@ -230,7 +230,7 @@ pub fn load_realm_audio_map(lazer_dir: &Path) -> Option<HashMap<String, String>>
         return None;
     }
     let tmp = env::temp_dir().join(format!(
-        "mania-cli-realm-{}.copy",
+        "osu-cli-realm-{}.copy",
         std::process::id()
     ));
     fs::copy(&realm_src, &tmp).ok()?;
@@ -248,7 +248,7 @@ pub(crate) fn run_realm_tool_args(
     realm_copy: &Path,
     prefix: &[&str],
 ) -> Option<std::process::Output> {
-    if let Ok(p) = env::var("MANIA_LAZER_REALM_TOOL") {
+    if let Ok(p) = env::var("OSU_CLI_LAZER_REALM_TOOL") {
         let path = PathBuf::from(p);
         if path.is_file() {
             return Command::new(path)
