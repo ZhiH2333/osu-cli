@@ -12,7 +12,7 @@ use std::sync::Arc;
 use rodio::{Decoder, Source};
 
 use crate::audio::AudioPlayer;
-use crate::beatmap::{HitCircle, Note, SampleControl};
+use crate::beatmap::{HitCircle, Note, SampleControl, Slider};
 
 const EXTS: &[&str] = &[".wav", ".ogg", ".mp3", ".flac"];
 
@@ -51,6 +51,19 @@ impl From<&HitCircle> for HitSampleParams {
             sample_index: circle.sample_index,
             sample_volume: circle.sample_volume,
             custom_sample: circle.custom_sample.clone(),
+        }
+    }
+}
+
+impl From<&Slider> for HitSampleParams {
+    fn from(slider: &Slider) -> Self {
+        Self {
+            hit_sound: slider.hit_sound,
+            normal_set: slider.normal_set,
+            addition_set: slider.addition_set,
+            sample_index: slider.sample_index,
+            sample_volume: slider.sample_volume,
+            custom_sample: slider.custom_sample.clone(),
         }
     }
 }
@@ -137,6 +150,10 @@ impl HitSound {
     /// Play samples for a judged standard circle.
     pub fn play_circle(&self, audio: &AudioPlayer, circle: &HitCircle, ctrl: SampleControl) {
         self.play_hit(audio, &HitSampleParams::from(circle), ctrl);
+    }
+
+    pub fn play_slider(&self, audio: &AudioPlayer, slider: &Slider, ctrl: SampleControl) {
+        self.play_hit(audio, &HitSampleParams::from(slider), ctrl);
     }
 
     /// Play samples from shared hit-sample parameters.

@@ -1,4 +1,4 @@
-//! Interactive osu!standard circle play session.
+//! Interactive osu!standard play session (circles + sliders).
 
 use std::io::{stdout, Write};
 use std::path::Path;
@@ -16,7 +16,6 @@ use crate::audio::{AudioPlayer, Clock};
 use crate::beatmap::Beatmap;
 use crate::game::rating::RatingEstimate;
 use crate::game::standard::{HitOutcome, Point, StandardGameState};
-use crate::game::ScoreStats;
 use crate::render::kitty_image;
 use crate::render::PixelCanvas;
 use crate::ui::play::{PlayOptions, PlayOutcome};
@@ -71,6 +70,8 @@ pub fn play_once_standard(
 
     let mut paused = false;
     let mut pause_sel = 0usize;
+    let mut key_held = false;
+    let mut mouse_held = false;
     clock.start();
     audio.play();
 
@@ -97,16 +98,28 @@ pub fn play_once_standard(
 
         if !paused {
             if opts.autoplay {
-                for ev in state.autoplay_at(t_i) {
+                let (evs, hint) = state.autoplay_at(t_i);
+                if let Some(p) = hint {
+                    cursor = p;
+                }
+                for ev in evs {
                     if let Some(circle) = &ev.circle {
                         hitsound.play_circle(
                             &audio,
                             circle,
                             beatmap.sample_control_at(circle.time_ms),
                         );
-                        cursor = ev.pos;
+                    } else if let Some(slider) = &ev.slider {
+                        hitsound.play_slider(
+                            &audio,
+                            slider,
+                            beatmap.sample_control_at(slider.time_ms),
+                        );
                     }
                 }
+            } else {
+                let held = key_held || mouse_held;
+                state.hold_tick(cursor, t_i, held);
             }
             let _ = state.update(t_i);
         }
@@ -153,6 +166,7 @@ pub fn play_once_standard(
                     if key.code == KeyCode::Esc && key.kind == KeyEventKind::Press {
                         paused = true;
                         pause_sel = 0;
+                        key_held = false;
                         clock.pause();
                         audio.pause();
                         continue;
@@ -170,11 +184,19 @@ pub fn play_once_standard(
                         }
                     }
 
-                    if !opts.autoplay
-                        && key.kind == KeyEventKind::Press
-                        && is_click_key(key.code)
-                    {
-                        click = true;
+                    if !opts.autoplay && is_click_key(key.code) {
+                        match key.kind {
+                            KeyEventKind::Press => {
+                                if !key_held {
+                                    click = true;
+                                }
+                                key_held = true;
+                            }
+                            KeyEventKind::Release => {
+                                key_held = false;
+                            }
+                            _ => {}
+                        }
                     }
                 }
                 Event::Mouse(m) => {
@@ -182,11 +204,15 @@ pub fn play_once_standard(
                     if paused || opts.autoplay {
                         continue;
                     }
-                    if matches!(
-                        m.kind,
-                        MouseEventKind::Down(MouseButton::Left)
-                    ) {
-                        click = true;
+                    match m.kind {
+                        MouseEventKind::Down(MouseButton::Left) => {
+                            mouse_held = true;
+                            click = true;
+                        }
+                        MouseEventKind::Up(MouseButton::Left) => {
+                            mouse_held = false;
+                        }
+                        _ => {}
                     }
                 }
                 Event::Resize(_, _) => {
@@ -205,6 +231,12 @@ pub fn play_once_standard(
                             &audio,
                             circle,
                             beatmap.sample_control_at(circle.time_ms),
+                        );
+                    } else if let Some(slider) = &ev.slider {
+                        hitsound.play_slider(
+                            &audio,
+                            slider,
+                            beatmap.sample_control_at(slider.time_ms),
                         );
                     } else {
                         hitsound.play(&audio);
@@ -245,7 +277,7 @@ pub fn play_once_standard(
         if state.finished {
             break;
         }
-        if time_ms >= 0.0 && audio.is_empty() && state.remaining_circles() == 0 {
+        if time_ms >= 0.0 && audio.is_empty() && state.remaining_objects() == 0 {
             break;
         }
 
@@ -302,7 +334,7 @@ pub fn play_once_standard(
                 footer: if opts.autoplay {
                     Some("autoplay — score not saved")
                 } else {
-                    Some("osu!standard MVP (circles only)")
+                    Some("osu!standard (circles + sliders)")
                 },
                 footer_highlight: opts.autoplay,
             },
