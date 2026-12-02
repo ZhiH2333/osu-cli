@@ -4,6 +4,25 @@ use std::path::PathBuf;
 
 use super::timing::ScrollMap;
 
+/// 2D point in osu! playfield pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Point2 {
+    pub x: f32,
+    pub y: f32,
+}
+
+impl Point2 {
+    pub fn new(x: f32, y: f32) -> Self {
+        Self { x, y }
+    }
+
+    pub fn dist(self, other: Self) -> f32 {
+        let dx = self.x - other.x;
+        let dy = self.y - other.y;
+        (dx * dx + dy * dy).sqrt()
+    }
+}
+
 /// A single playable osu!standard hit circle.
 #[derive(Debug, Clone, PartialEq)]
 pub struct HitCircle {
@@ -41,6 +60,41 @@ impl HitCircle {
             sample_volume: 0,
             custom_sample: None,
         }
+    }
+
+    pub fn pos(&self) -> Point2 {
+        Point2::new(self.x, self.y)
+    }
+}
+
+/// A single playable osu!standard slider (path approximated for TUI follow).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Slider {
+    pub x: f32,
+    pub y: f32,
+    pub time_ms: i32,
+    pub end_ms: i32,
+    /// Number of spans (`repeat` in .osu; 1 = no reverse).
+    pub spans: u32,
+    /// Sampled path for one span (head → end).
+    pub path: Vec<Point2>,
+    pub hit_sound: u8,
+    pub normal_set: u8,
+    pub addition_set: u8,
+    pub sample_index: u8,
+    pub sample_volume: u8,
+    pub custom_sample: Option<String>,
+}
+
+impl Slider {
+    pub fn pos(&self) -> Point2 {
+        Point2::new(self.x, self.y)
+    }
+
+    pub fn ball_at(&self, time_ms: i32) -> Point2 {
+        let dur = (self.end_ms - self.time_ms).max(1) as f32;
+        let t01 = ((time_ms - self.time_ms) as f32 / dur).clamp(0.0, 1.0);
+        super::slider_path::slider_pos(&self.path, self.spans.max(1), t01)
     }
 }
 
@@ -163,8 +217,10 @@ pub struct Beatmap {
     pub timing_points: Vec<TimingPoint>,
     /// Mania notes (empty for Mode 0).
     pub notes: Vec<Note>,
-    /// Standard hit circles (empty for Mode 3; sliders/spinners skipped).
+    /// Standard hit circles (empty for Mode 3).
     pub circles: Vec<HitCircle>,
+    /// Standard sliders (empty for Mode 3; spinners still skipped).
+    pub sliders: Vec<Slider>,
     /// Path to the `.osu` file when loaded from disk.
     pub path: Option<PathBuf>,
 }
@@ -190,10 +246,81 @@ impl Beatmap {
 
     pub fn first_note_ms(&self) -> Option<i32> {
         if self.is_standard() {
-            self.circles.first().map(|c| c.time_ms)
+            let c = self.circles.first().map(|c| c.time_ms);
+            let s = self.sliders.first().map(|s| s.time_ms);
+            match (c, s) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (Some(a), None) => Some(a),
+                (None, Some(b)) => Some(b),
+                (None, None) => None,
+            }
         } else {
             self.notes.first().map(|n| n.time_ms)
         }
+    }
+
+    /// Last playable standard object end time (circle hit or slider end).
+    pub fn last_object_ms(&self) -> Option<i32> {
+        if self.is_standard() {
+            let c = self.circles.last().map(|c| c.time_ms);
+            let s = self.sliders.iter().map(|s| s.end_ms).max();
+            match (c, s) {
+                (Some(a), Some(b)) => Some(a.max(b)),
+                (Some(a), None) => Some(a),
+                (None, Some(b)) => Some(b),
+                (None, None) => None,
+            }
+        } else {
+            self.notes
+                .iter()
+                .map(|n| n.end_ms.unwrap_or(n.time_ms))
+                .max()
+        }
+    }
+
+    /// Beat length (ms) of the active uninherited timing point at `time_ms`.
+    pub fn beat_length_at(&self, time_ms: i32) -> f64 {
+        let mut beat = 500.0_f64;
+        for tp in &self.timing_points {
+            if tp.time_ms > time_ms {
+                break;
+            }
+            if tp.uninherited {
+                beat = tp.beat_length;
+            }
+        }
+        if beat.is_finite() && beat > 0.0 {
+            beat
+        } else {
+            500.0
+        }
+    }
+
+    /// Inherited SV multiplier at `time_ms` (1.0 = default).
+    pub fn timing_sv_at(&self, time_ms: i32) -> f64 {
+        let mut sv = 1.0_f64;
+        for tp in &self.timing_points {
+            if tp.time_ms > time_ms {
+                break;
+            }
+            if tp.uninherited {
+                sv = 1.0;
+            } else if tp.beat_length < 0.0 {
+                sv = (-100.0 / tp.beat_length).clamp(0.1, 10.0);
+            }
+        }
+        sv
+    }
+
+    /// Duration of one slider span in ms.
+    pub fn slider_span_duration_ms(&self, time_ms: i32, pixel_length: f64) -> f64 {
+        let beat = self.beat_length_at(time_ms);
+        let sv = self.timing_sv_at(time_ms);
+        let px_per_beat = f64::from(self.slider_multiplier) * 100.0 * sv;
+        if px_per_beat <= 1e-6 {
+            return beat;
+        }
+        (pixel_length / px_per_beat * beat).max(1.0)
     }
 
     /// Hit-circle radius in osu! pixels from CircleSize.

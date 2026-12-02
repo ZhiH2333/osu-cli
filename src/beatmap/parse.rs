@@ -5,8 +5,9 @@ use std::path::Path;
 
 use thiserror::Error;
 
+use super::slider_path::sample_slider_path;
 use super::timing::DEFAULT_SLIDER_MULTIPLIER;
-use super::types::{Beatmap, HitCircle, Note, TimingPoint};
+use super::types::{Beatmap, HitCircle, Note, Point2, Slider, TimingPoint};
 
 #[derive(Debug, Error)]
 pub enum ParseError {
@@ -148,28 +149,7 @@ pub fn parse_osu_str(content: &str) -> Result<Beatmap, ParseError> {
     }
 
     let approach_rate = approach_rate.unwrap_or(overall_difficulty);
-
-    let (key_count, notes, circles) = if mode == 3 {
-        let key_count = cs.round().clamp(1.0, 18.0) as u8;
-        if key_count == 0 {
-            return Err(ParseError::InvalidKeyCount(key_count));
-        }
-        let mut notes = Vec::with_capacity(hit_lines.len());
-        for line in &hit_lines {
-            notes.push(parse_mania_hit_object(line, key_count)?);
-        }
-        notes.sort_by_key(|n| (n.time_ms, n.column));
-        (key_count, notes, Vec::new())
-    } else {
-        let mut circles = Vec::new();
-        for line in &hit_lines {
-            if let Some(c) = parse_standard_hit_object(line)? {
-                circles.push(c);
-            }
-        }
-        circles.sort_by_key(|c| (c.time_ms, c.x as i32, c.y as i32));
-        (0, Vec::new(), circles)
-    };
+    timing_points.sort_by_key(|t| t.time_ms);
 
     // Prefer *Unicode fields when present (matches osu! client display).
     let title = coalesce_meta(&title_unicode, &title, "Unknown Title");
@@ -180,9 +160,7 @@ pub fn parse_osu_str(content: &str) -> Result<Beatmap, ParseError> {
         version
     };
 
-    timing_points.sort_by_key(|t| t.time_ms);
-
-    Ok(Beatmap {
+    let mut map = Beatmap {
         title,
         artist,
         version,
@@ -190,7 +168,7 @@ pub fn parse_osu_str(content: &str) -> Result<Beatmap, ParseError> {
         audio_filename,
         background_filename,
         mode,
-        key_count,
+        key_count: 0,
         circle_size: cs,
         approach_rate,
         overall_difficulty,
@@ -200,10 +178,45 @@ pub fn parse_osu_str(content: &str) -> Result<Beatmap, ParseError> {
         preview_time,
         beatmap_set_id,
         timing_points,
-        notes,
-        circles,
+        notes: Vec::new(),
+        circles: Vec::new(),
+        sliders: Vec::new(),
         path: None,
-    })
+    };
+
+    if mode == 3 {
+        let key_count = cs.round().clamp(1.0, 18.0) as u8;
+        if key_count == 0 {
+            return Err(ParseError::InvalidKeyCount(key_count));
+        }
+        map.key_count = key_count;
+        let mut notes = Vec::with_capacity(hit_lines.len());
+        for line in &hit_lines {
+            notes.push(parse_mania_hit_object(line, key_count)?);
+        }
+        notes.sort_by_key(|n| (n.time_ms, n.column));
+        map.notes = notes;
+    } else {
+        for line in &hit_lines {
+            match parse_standard_hit_object(line, &map)? {
+                StandardObject::Circle(c) => map.circles.push(c),
+                StandardObject::Slider(s) => map.sliders.push(s),
+                StandardObject::Skip => {}
+            }
+        }
+        map.circles
+            .sort_by_key(|c| (c.time_ms, c.x as i32, c.y as i32));
+        map.sliders
+            .sort_by_key(|s| (s.time_ms, s.x as i32, s.y as i32));
+    }
+
+    Ok(map)
+}
+
+enum StandardObject {
+    Circle(HitCircle),
+    Slider(Slider),
+    Skip,
 }
 
 /// Parse one TimingPoints CSV line. Invalid lines are skipped by caller.
@@ -346,8 +359,8 @@ fn parse_mania_hit_object(line: &str, key_count: u8) -> Result<Note, ParseError>
     })
 }
 
-/// Parse a Mode 0 hit object. Returns `Ok(None)` for skipped slider/spinner.
-fn parse_standard_hit_object(line: &str) -> Result<Option<HitCircle>, ParseError> {
+/// Parse a Mode 0 hit object.
+fn parse_standard_hit_object(line: &str, map: &Beatmap) -> Result<StandardObject, ParseError> {
     let parts: Vec<&str> = line.split(',').collect();
     if parts.len() < 5 {
         return Err(ParseError::InvalidHitObject(line.to_string()));
@@ -356,13 +369,9 @@ fn parse_standard_hit_object(line: &str) -> Result<Option<HitCircle>, ParseError
         .parse()
         .map_err(|_| ParseError::InvalidHitObject(line.to_string()))?;
 
-    // Skip sliders (bit 1) and spinners (bit 3).
-    if obj_type & 2 != 0 || obj_type & 8 != 0 {
-        return Ok(None);
-    }
-    // Only keep hit circles (bit 0).
-    if obj_type & 1 == 0 {
-        return Ok(None);
+    // Spinners (bit 3) skipped in MVP.
+    if obj_type & 8 != 0 {
+        return Ok(StandardObject::Skip);
     }
 
     let x: f32 = parts[0]
@@ -375,11 +384,68 @@ fn parse_standard_hit_object(line: &str) -> Result<Option<HitCircle>, ParseError
         .parse()
         .map_err(|_| ParseError::InvalidHitObject(line.to_string()))?;
     let hit_sound: u8 = parts[4].parse().unwrap_or(0);
+
+    if obj_type & 2 != 0 {
+        // Slider: x,y,time,type,hitSound,curve,slides,length,...
+        if parts.len() < 8 {
+            return Err(ParseError::InvalidHitObject(line.to_string()));
+        }
+        let curve = parts[5];
+        let spans: u32 = parts[6].parse().unwrap_or(1).max(1);
+        let pixel_length: f64 = parts[7].parse::<f64>().unwrap_or(0.0).max(1.0);
+        let sample_raw = parts.get(10).or_else(|| parts.get(parts.len() - 1)).copied().unwrap_or("");
+        // Prefer trailing hitSample (after edge sounds) when present.
+        let sample_raw = if sample_raw.contains(':') {
+            sample_raw
+        } else {
+            ""
+        };
+        let (normal_set, addition_set, sample_index, sample_volume, custom_sample) =
+            parse_hit_sample(sample_raw);
+
+        let mut controls = vec![Point2::new(x, y)];
+        let curve_body = curve.get(1..).unwrap_or(""); // skip curve type char + optional |
+        let curve_body = curve_body.trim_start_matches('|');
+        for pt in curve_body.split('|') {
+            if pt.is_empty() {
+                continue;
+            }
+            let Some((xs, ys)) = pt.split_once(':') else {
+                continue;
+            };
+            let Ok(px) = xs.parse::<f32>() else { continue };
+            let Ok(py) = ys.parse::<f32>() else { continue };
+            controls.push(Point2::new(px, py));
+        }
+        let path = sample_slider_path(&controls, pixel_length as f32);
+        let span_ms = map.slider_span_duration_ms(time_ms, pixel_length);
+        let end_ms = time_ms + (span_ms * f64::from(spans)).round() as i32;
+        return Ok(StandardObject::Slider(Slider {
+            x,
+            y,
+            time_ms,
+            end_ms,
+            spans,
+            path,
+            hit_sound,
+            normal_set,
+            addition_set,
+            sample_index,
+            sample_volume,
+            custom_sample,
+        }));
+    }
+
+    // Hit circles (bit 0).
+    if obj_type & 1 == 0 {
+        return Ok(StandardObject::Skip);
+    }
+
     let sample_raw = parts.get(5).copied().unwrap_or("");
     let (normal_set, addition_set, sample_index, sample_volume, custom_sample) =
         parse_hit_sample(sample_raw);
 
-    Ok(Some(HitCircle {
+    Ok(StandardObject::Circle(HitCircle {
         x,
         y,
         time_ms,
@@ -519,7 +585,7 @@ SliderMultiplier:1.4
     }
 
     #[test]
-    fn parse_standard_circles_skip_slider_spinner() {
+    fn parse_standard_circles_and_sliders() {
         let map = parse_osu_str(STD_SAMPLE).expect("parse");
         assert_eq!(map.mode, 0);
         assert!(map.is_standard());
@@ -529,11 +595,15 @@ SliderMultiplier:1.4
         assert!((map.overall_difficulty - 7.0).abs() < 1e-6);
         assert!(map.notes.is_empty());
         assert_eq!(map.circles.len(), 2);
+        assert_eq!(map.sliders.len(), 1);
         assert!((map.circles[0].x - 128.0).abs() < 1e-6);
         assert!((map.circles[0].y - 128.0).abs() < 1e-6);
         assert_eq!(map.circles[0].time_ms, 1000);
         assert_eq!(map.circles[1].time_ms, 1500);
         assert_eq!(map.circles[1].hit_sound, 2);
+        assert_eq!(map.sliders[0].time_ms, 2000);
+        assert!(map.sliders[0].end_ms > map.sliders[0].time_ms);
+        assert!(!map.sliders[0].path.is_empty());
         assert!((map.circle_radius() - (54.4 - 4.48 * 4.0)).abs() < 1e-3);
         assert!(map.approach_preempt_ms() < 1200.0);
         assert_eq!(map.effective_lead_in_ms(), 800);

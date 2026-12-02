@@ -457,6 +457,7 @@ mod tests {
             timing_points: Vec::new(),
             notes,
             circles: Vec::new(),
+            sliders: Vec::new(),
             path: None,
         }
     }
